@@ -1,0 +1,103 @@
+@inject ICitationService Citations
+@inject IBrowser Browser
+
+<div class="form-grid">
+    <label>Style
+        <select @bind="_style">
+            <option value="@CitationStyle.Apa">APA 7th</option>
+            <option value="@CitationStyle.Mla">MLA 9th</option>
+            <option value="@CitationStyle.Chicago">Chicago 18th (bibliography)</option>
+        </select>
+    </label>
+    <label>Source type
+        <select @bind="_type">
+            <option value="@SourceType.Book">Book</option>
+            <option value="@SourceType.JournalArticle">Journal article</option>
+            <option value="@SourceType.Website">Web page</option>
+        </select>
+    </label>
+    <label class="wide">Authors, one per line as "Last, First" (or an organization name)
+        <textarea rows="3" id="cite-authors" @bind="_authors"></textarea>
+    </label>
+    <label class="wide">Title <input id="cite-title" @bind="_title" /></label>
+    <label>Year <input id="cite-year" type="number" @bind="_year" /></label>
+    @if (_type == SourceType.Book)
+    {
+        <label>Publisher <input id="cite-publisher" @bind="_publisher" /></label>
+    }
+    else
+    {
+        <label>@(_type == SourceType.Website ? "Website name" : "Journal name") <input @bind="_container" /></label>
+    }
+    @if (_type == SourceType.JournalArticle)
+    {
+        <label>Volume <input @bind="_volume" /></label>
+        <label>Issue <input @bind="_issue" /></label>
+        <label>Pages <input @bind="_pages" placeholder="10-24" /></label>
+    }
+    @if (_type == SourceType.Website)
+    {
+        <label>Published date <input type="date" @bind="_date" /></label>
+        <label>Accessed date <input type="date" @bind="_accessed" /></label>
+    }
+    <label>DOI <input @bind="_doi" /></label>
+    <label>URL <input @bind="_url" /></label>
+</div>
+
+<button type="button" class="primary" id="cite-generate" @onclick="Generate">Generate citation</button>
+<p class="muted">Titles are kept as you type them, so set capitalization the way your style requires.</p>
+
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+@if (_citation is not null)
+{
+    <p class="citation sheet">@foreach (var run in _citation.Runs) { @if (run.Italic) { <em>@run.Text</em> } else { @run.Text } }</p>
+    <button type="button" @onclick="CopyAsync">@(_copied ? "Copied" : "Copy text")</button>
+}
+
+@code {
+    private CitationStyle _style = CitationStyle.Apa;
+    private SourceType _type = SourceType.Book;
+    private string _authors = "", _title = "", _publisher = "", _container = "", _volume = "", _issue = "", _pages = "", _doi = "", _url = "";
+    private int? _year;
+    private DateOnly? _date, _accessed;
+    private string? _error;
+    private Citation? _citation;
+    private bool _copied;
+
+    private void Generate()
+    {
+        _copied = false;
+        _citation = null;
+        _error = string.IsNullOrWhiteSpace(_title) ? "Enter a title." : null;
+        if (_error is not null) return;
+
+        var authors = _authors.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split(',', 2, StringSplitOptions.TrimEntries))
+            .Select(p => new Author(p.Length > 1 ? p[1] : "", p[0]))
+            .ToList();
+
+        var web = _type == SourceType.Website;
+        var journal = _type == SourceType.JournalArticle;
+        _citation = Citations.Format(new CitationSource
+        {
+            Type = _type,
+            Authors = authors,
+            Title = _title,
+            Year = _year,
+            Date = web ? _date : null,
+            AccessDate = web ? _accessed : null,
+            Publisher = _type == SourceType.Book ? _publisher : null,
+            ContainerTitle = _type == SourceType.Book ? null : _container,
+            Volume = journal ? _volume : null,
+            Issue = journal ? _issue : null,
+            Pages = journal ? _pages : null,
+            Doi = _doi,
+            Url = _url
+        }, _style);
+    }
+
+    private async Task CopyAsync() => _copied = await Browser.CopyAsync(_citation!.PlainText);
+}

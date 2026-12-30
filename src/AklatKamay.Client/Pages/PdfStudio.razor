@@ -1,0 +1,267 @@
+@page "/pdf"
+@layout CustomerLayout
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IAklatApi Api
+@inject IJobHubClient Hub
+@inject IBrowser Browser
+
+<PageTitle>PDF Studio - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>PDF Studio</h1>
+    <p>Files are processed on the server, deleted right after you download them, and never kept longer than 10 minutes.</p>
+</header>
+
+<div class="tabs" role="tablist" aria-label="PDF tools">
+    @foreach (var tool in Tools)
+    {
+        <button type="button" role="tab" id="@($"tool-{tool.Kind}")" aria-selected="@(tool.Kind == _tool.Kind ? "true" : "false")"
+                class="@(tool.Kind == _tool.Kind ? "active" : "")" disabled="@_busy" @onclick="() => SelectTool(tool)">@tool.Name</button>
+    }
+</div>
+
+<div class="studio">
+    <section class="panel workspace">
+        <p class="help">@_tool.Help</p>
+        <DropZone @key="_tool.Kind" Label="@_tool.DropLabel" Accept="@_tool.Accept" Multiple="_tool.Multiple" OnFiles="AddFilesAsync" />
+
+        @if (_files.Count > 0)
+        {
+            <ul class="files">
+                @foreach (var (file, index) in _files.Select((f, i) => (f, i)))
+                {
+                    <li @key="file.Id">
+                        <span class="file-name">@file.Name <small>@Size(file.Content.Length)</small></span>
+                        <span class="file-actions">
+                            @if (_tool.Multiple)
+                            {
+                                <button type="button" class="icon" aria-label="Move up" disabled="@(index == 0)" @onclick="() => Move(index, -1)">↑</button>
+                                <button type="button" class="icon" aria-label="Move down" disabled="@(index == _files.Count - 1)" @onclick="() => Move(index, 1)">↓</button>
+                            }
+                            <button type="button" class="icon" aria-label="Remove" @onclick="() => Remove(file)">✕</button>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+        @if (_preview is not null && UsesPages)
+        {
+            <PagePreviewGrid PageCount="_preview.PageCount" Images="_preview.Images" Selected="_selected"
+                             SelectedChanged="SelectPages" Rotation="@(_tool.Kind == JobKind.Rotate ? _degrees : 0)" />
+        }
+    </section>
+
+    <aside class="panel controls" aria-label="Options">
+        @if (_tool.Kind == JobKind.Rotate)
+        {
+            <label>Rotate by
+                <select id="degrees" @bind="_degrees">
+                    <option value="90">90° clockwise</option>
+                    <option value="180">180°</option>
+                    <option value="270">270° clockwise</option>
+                </select>
+            </label>
+        }
+        @if (_tool.Kind == JobKind.ImagesToPdf)
+        {
+            <label>Page size
+                <select id="page-size" @bind="_pageSize">
+                    <option value="@ImagePageSize.FitImage">Fit each image</option>
+                    <option value="@ImagePageSize.A4">A4 with margins</option>
+                </select>
+            </label>
+        }
+        @if (_preview is not null && UsesPages)
+        {
+            <label>Pages
+                <input id="pages" value="@_pages" placeholder="e.g. 1-3,5" @onchange="e => TypePages((string?)e.Value)" />
+            </label>
+            @if (_tool.Kind == JobKind.Split)
+            {
+                <label class="check"><input type="checkbox" @bind="_combine" /> Put all chosen pages into one PDF</label>
+                <p class="muted">Leave pages empty for one file per page. With the box unticked, each comma-separated range becomes its own file.</p>
+            }
+            else
+            {
+                <p class="muted">Leave pages empty to rotate every page.</p>
+            }
+        }
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+
+        <button type="button" class="primary" id="run" disabled="@(!CanRun)" @onclick="RunAsync">@(_busy ? "Working…" : ActionLabel)</button>
+        @if (!CanRun && !_busy)
+        {
+            <p class="muted">@(_tool.Kind == JobKind.Merge ? "Add at least two PDFs to start." : "Add a file to start.")</p>
+        }
+        <JobProgressPanel Progress="_session.Progress" LiveUpdates="_session.LiveUpdates" />
+        @if (_done is not null)
+        {
+            <p class="success">Your download of @_done.FileName has started (@Size(_done.OutputBytes), from @Size(_done.InputBytes)).</p>
+        }
+    </aside>
+</div>
+
+@code {
+    private sealed record Tool(JobKind Kind, string Name, string Route, string Action, string Accept, bool Multiple, string DropLabel, string Help);
+
+    private static readonly Tool[] Tools =
+    [
+        new(JobKind.Merge, "Merge", ApiRoutes.PdfMerge, "Merge PDFs", ".pdf", true, "Add PDFs to merge", "Combine PDFs in the order listed."),
+        new(JobKind.Split, "Split", ApiRoutes.PdfSplit, "Split PDF", ".pdf", false, "Add a PDF to split", "Pull out pages or ranges."),
+        new(JobKind.Rotate, "Rotate", ApiRoutes.PdfRotate, "Rotate PDF", ".pdf", false, "Add a PDF to rotate", "Turn all pages or only the ones you pick."),
+        new(JobKind.ImagesToPdf, "Images to PDF", ApiRoutes.PdfImages, "Create PDF", ".jpg,.jpeg,.png", true, "Add JPEG or PNG images", "One image per page, in the order listed."),
+        new(JobKind.Compress, "Clean up", ApiRoutes.PdfCompress, "Clean up PDF", ".pdf", false, "Add a PDF to clean up",
+            "Recompresses content and drops unused data, metadata, bookmarks and form logic. Scanned pages may not get smaller.")
+    ];
+
+    /// <summary>Lets the home page link straight to a tool, e.g. /pdf?tool=split.</summary>
+    [SupplyParameterFromQuery(Name = "tool")] public string? Requested { get; set; }
+
+    private string? _applied;
+    private Tool _tool = Tools[0];
+    private readonly List<UploadFile> _files = [];
+    private PdfPreview? _preview;
+    private HashSet<int> _selected = [];
+    private string _pages = "";
+    private bool _combine = true, _busy;
+    private int _degrees = 90;
+    private ImagePageSize _pageSize;
+    private string? _error;
+    private DownloadTicketDto? _done;
+    private string? _downloaded;
+    private JobSession _session = default!;
+
+    // Rotating with nothing picked turns every page, so the button says so.
+    private string ActionLabel =>
+        _tool.Kind != JobKind.Rotate || _preview is null ? _tool.Action
+        : _selected.Count > 0 ? $"Rotate {Pages(_selected.Count)}"
+        : _pages.Length == 0 ? $"Rotate all {Pages(_preview.PageCount)}"
+        : _tool.Action;
+
+    private static string Pages(int count) => count == 1 ? "1 page" : $"{count} pages";
+
+    private bool UsesPages => _tool.Kind is JobKind.Split or JobKind.Rotate;
+    private bool CanRun => !_busy && _files.Count >= (_tool.Kind == JobKind.Merge ? 2 : 1);
+
+    protected override void OnInitialized() => _session = new JobSession(Hub, p => InvokeAsync(async () =>
+    {
+        // The SignalR completion message is what triggers the download.
+        if (p.DownloadUrl is not null) await DownloadOnceAsync(p.DownloadUrl, p.FileName ?? "aklatkamay.pdf");
+        StateHasChanged();
+    }));
+
+    protected override void OnParametersSet()
+    {
+        if (Requested == _applied || _busy) return;
+        _applied = Requested;
+        var tool = Tools.FirstOrDefault(t => t.Kind.ToString().Equals(Requested, StringComparison.OrdinalIgnoreCase));
+        if (tool is not null && tool != _tool) SelectTool(tool);
+    }
+
+    private void SelectTool(Tool tool)
+    {
+        _tool = tool;
+        _files.Clear();
+        ResetPages();
+        ResetOutcome();
+    }
+
+    private async Task AddFilesAsync(IReadOnlyList<UploadFile> files)
+    {
+        ResetOutcome();
+        if (!_tool.Multiple) _files.Clear();
+        _files.AddRange(files);
+        if (!UsesPages) return;
+
+        ResetPages();
+        var file = _files[0];
+        _preview = await Browser.PreviewPdfAsync(file.Content);
+        if (_preview is null) _error = "Preview unavailable. The PDF may be damaged or password-protected.";
+    }
+
+    private void Remove(UploadFile file)
+    {
+        _files.Remove(file);
+        ResetPages();
+        ResetOutcome();
+    }
+
+    private void Move(int index, int by) =>
+        (_files[index], _files[index + by]) = (_files[index + by], _files[index]);
+
+    private void SelectPages(IReadOnlySet<int> selected)
+    {
+        _selected = [.. selected];
+        _pages = PageRanges.Format(_selected);
+    }
+
+    private void TypePages(string? value)
+    {
+        _pages = value?.Trim() ?? "";
+        _error = null;
+        _selected = [];
+        if (_pages.Length == 0 || _preview is null) return;
+
+        var parsed = PageRanges.Parse(_pages, _preview.PageCount);
+        if (parsed.IsSuccess) _selected = [.. parsed.Value!.SelectMany(g => g)];
+        else _error = parsed.Error;
+    }
+
+    private async Task RunAsync()
+    {
+        ResetOutcome();
+        _busy = true;
+        try
+        {
+            var fields = new Dictionary<string, string>();
+            if (_tool.Kind == JobKind.Rotate) fields["degrees"] = _degrees.ToString();
+            if (_tool.Kind == JobKind.ImagesToPdf) fields["pageSize"] = _pageSize.ToString();
+            if (UsesPages) fields["pages"] = _pages;
+            if (_tool.Kind == JobKind.Split) fields["combine"] = (_combine && _pages.Length > 0).ToString();
+
+            var jobId = await _session.StartAsync(_tool.Kind);
+            StateHasChanged();
+            var result = await Api.ProcessPdfAsync(_tool.Route, _files, fields, jobId);
+            _session.Finish(result.IsSuccess ? null : result.Error);
+            if (result.IsSuccess)
+            {
+                _done = result.Value!;
+                await DownloadOnceAsync(_done.DownloadUrl, _done.FileName);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Each link works once, so the SignalR message and the HTTP response must not both use it.
+    private async Task DownloadOnceAsync(string url, string fileName)
+    {
+        if (_downloaded == url) return;
+        _downloaded = url;
+        await Browser.DownloadAsync(Api.AbsoluteUrl(url), fileName);
+    }
+
+    private void ResetPages()
+    {
+        _preview = null;
+        _selected = [];
+        _pages = "";
+    }
+
+    private void ResetOutcome()
+    {
+        _error = null;
+        _done = null;
+        _session.Clear();
+    }
+
+    private static string Size(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / 1048576.0:0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    public ValueTask DisposeAsync() => _session.DisposeAsync();
+}

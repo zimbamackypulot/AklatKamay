@@ -1,0 +1,59 @@
+@page "/confirm-email"
+@inject IAccountApi Account
+
+<PageTitle>Confirm email - AklatKamay</PageTitle>
+
+<form class="panel auth" @onsubmit="SubmitAsync" novalidate>
+    <h1>Confirm your email</h1>
+    @if (_done)
+    {
+        <p class="success" role="status">Your email is confirmed.</p>
+        <p><a href="login">Log in</a></p>
+    }
+    else
+    {
+        <p class="muted">Enter the 6-digit code we sent to your email. It works for 10 minutes. Check your spam folder too.</p>
+        <label>Email <input id="email" type="email" autocomplete="username" @bind="_form.Email" @bind:event="oninput" /></label>
+        <label>Code from the email <input id="email-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" @bind="_form.Code" @bind:event="oninput" /></label>
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+        @if (_notice is not null)
+        {
+            <p class="success" role="status">@_notice</p>
+        }
+        <button type="submit" class="primary" disabled="@_busy">Confirm</button>
+        <button type="button" id="resend" @onclick="ResendAsync">Send a new code</button>
+    }
+</form>
+
+@code {
+    [SupplyParameterFromQuery(Name = "email")] public string? Email { get; set; }
+
+    private readonly ConfirmEmailRequest _form = new();
+    private string? _error, _notice;
+    private bool _busy, _done;
+
+    protected override void OnInitialized() => _form.Email = Email ?? "";
+
+    private async Task SubmitAsync()
+    {
+        _notice = null;
+        _error = Validation.FirstError(_form);
+        if (_error is not null) return;
+
+        _busy = true;
+        var result = await Account.ConfirmEmailAsync(_form);
+        _busy = false;
+        _done = result.IsSuccess;
+        _error = result.Error;
+    }
+
+    private async Task ResendAsync()
+    {
+        var result = await Account.ResendConfirmationAsync(new ForgotPasswordRequest { Email = _form.Email });
+        _error = result.Error;
+        _notice = result.IsSuccess ? "If this account still needs confirming, a new code is on its way." : null;
+    }
+}

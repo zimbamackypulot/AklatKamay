@@ -1,0 +1,42 @@
+@inject IAccountApi Account
+@inject NavigationManager Navigation
+
+<a class="skip" href="#main" @onclick="SkipAsync" @onclick:preventDefault>Skip to content</a>
+<div class="shell">
+    <header class="side">
+        <a class="brand" href="">
+            <img src="images/logo-mark.png" alt="" width="36" height="36" />
+            <span>Aklat<b>Kamay</b></span>
+        </a>
+        <p class="side-title">@Title</p>
+        <nav aria-label="@Title">@Links</nav>
+        <div class="side-foot">
+            <AuthorizeView>
+                <span class="who">@context.User.Identity?.Name</span>
+            </AuthorizeView>
+            <button type="button" class="gold" @onclick="() => _feedback = true">Feedback</button>
+            <button type="button" id="logout" @onclick="LogoutAsync">Log out</button>
+        </div>
+    </header>
+    <main id="main" tabindex="-1" @ref="_main">@Body</main>
+</div>
+
+<FeedbackModal @bind-Open="_feedback" />
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public RenderFragment Links { get; set; } = default!;
+    [Parameter] public RenderFragment? Body { get; set; }
+
+    private bool _feedback;
+    private ElementReference _main;
+
+    private async Task SkipAsync() => await _main.FocusAsync();
+
+    private async Task LogoutAsync()
+    {
+        await Account.LogoutAsync();
+        // A full reload drops live connections and anything left on screen.
+        Navigation.NavigateTo("", forceLoad: true);
+    }
+}

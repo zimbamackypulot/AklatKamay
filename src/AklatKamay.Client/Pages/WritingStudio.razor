@@ -1,0 +1,363 @@
+@page "/writing"
+@layout CustomerLayout
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IAklatApi Api
+@inject IJobHubClient Hub
+@inject IBrowser Browser
+
+<PageTitle>Writing Studio - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>Writing Studio</h1>
+    <p>Rewrite, translate, proofread and draft with AI, or cite and compare right in your browser.</p>
+</header>
+
+<div class="tabs" role="tablist" aria-label="Writing tools">
+    @foreach (var tab in Enum.GetValues<Tab>())
+    {
+        <button type="button" role="tab" id="@($"tab-{tab}")" aria-selected="@(tab == _tab ? "true" : "false")"
+                class="@(tab == _tab ? "active" : "")" disabled="@_busy" @onclick="() => Select(tab)">@Name(tab)</button>
+    }
+</div>
+
+@if (_tab == Tab.Citations)
+{
+    <section class="panel narrow">
+        <CitationForm />
+    </section>
+}
+else if (_tab == Tab.Compare)
+{
+    <section class="panel">
+        <div class="columns">
+            <label>Original <textarea id="compare-a" class="paper" rows="10" @bind="_compareA" @bind:event="oninput" @bind:after="ClearComparison"></textarea></label>
+            <label>Changed <textarea id="compare-b" class="paper" rows="10" @bind="_compareB" @bind:event="oninput" @bind:after="ClearComparison"></textarea></label>
+        </div>
+        <button type="button" class="primary" id="compare-run" disabled="@(_compareA.Length == 0 && _compareB.Length == 0)"
+                @onclick="() => _compared = true">Compare</button>
+        @if (_compared)
+        {
+            @if (_compareA == _compareB)
+            {
+                <p class="success" role="status">The two texts are the same.</p>
+            }
+            else
+            {
+                <DiffViewer Original="@_compareA" Changed="@_compareB" />
+            }
+        }
+    </section>
+}
+else if (_tab == Tab.Similarity)
+{
+    <section class="panel">
+        <p class="notice">
+            Finds phrases of @Similarity.PhraseWords or more words that your text shares with a source you paste.
+            It does not search the web, so it is not a plagiarism check against published work.
+        </p>
+        <div class="columns">
+            <label>Your text <textarea id="sim-text" class="paper" rows="10" @bind="_simText" @bind:event="oninput" @bind:after="ClearSimilarity"></textarea></label>
+            <label>Source <textarea id="sim-source" class="paper" rows="10" @bind="_simSource" @bind:event="oninput" @bind:after="ClearSimilarity"></textarea></label>
+        </div>
+        <button type="button" class="primary" id="sim-run" disabled="@(string.IsNullOrWhiteSpace(_simText) || string.IsNullOrWhiteSpace(_simSource))"
+                @onclick="() => _similarity = Similarity.Compare(_simText, _simSource)">Check similarity</button>
+        @if (_similarity is not null)
+        {
+            <p role="status"><strong>@_similarity.Percent%</strong> of your @_similarity.Words words are in phrases found in the source.</p>
+            <pre>@foreach (var part in _similarity.Segments) { @if (part.Matched) { <mark>@part.Text</mark> } else { @part.Text } }</pre>
+        }
+    </section>
+}
+else
+{
+    <div class="writing">
+        <section class="panel">
+            <div class="toolbar">
+                @if (_tab == Tab.Paraphrase)
+                {
+                    <label>Mode
+                        <select id="mode" @bind="_mode">
+                            @foreach (var mode in Enum.GetValues<ParaphraseMode>())
+                            {
+                                <option value="@mode">@mode</option>
+                            }
+                        </select>
+                    </label>
+                }
+                @if (_tab == Tab.Summarize)
+                {
+                    <label>Format
+                        <select id="format" @bind="_format">
+                            <option value="@SummaryFormat.Bullets">Bullet points</option>
+                            <option value="@SummaryFormat.Paragraph">Concise paragraph</option>
+                        </select>
+                    </label>
+                }
+                @if (_tab == Tab.Translate)
+                {
+                    <label>Translate into
+                        <select id="language" @bind="_language">
+                            @foreach (var language in Enum.GetValues<TargetLanguage>())
+                            {
+                                <option value="@language">@language</option>
+                            }
+                        </select>
+                    </label>
+                }
+                @if (_tab == Tab.Create)
+                {
+                    <label>What to create
+                        <select id="create-type" @bind="_createType">
+                            <option value="@CreateType.Resume">Resume</option>
+                            <option value="@CreateType.SocialPost">Social media post</option>
+                            <option value="@CreateType.SlideOutline">Presentation outline</option>
+                        </select>
+                    </label>
+                }
+                <label>AI provider
+                    <select id="provider" @bind="_provider">
+                        <option value="@ProviderKind.Auto">Automatic</option>
+                        <option value="@ProviderKind.Gemini">Gemini free tier (cloud)</option>
+                        <option value="@ProviderKind.Ollama">Ollama (local, private)</option>
+                        <option value="@ProviderKind.Byok">My Gemini key (cloud)</option>
+                    </select>
+                </label>
+            </div>
+
+            @if (_tab == Tab.Summarize)
+            {
+                <DropZone Label="Or load text from a PDF" Accept=".pdf" OnFiles="ExtractAsync" />
+            }
+
+            @if (_tab == Tab.AiCheck)
+            {
+                <p class="notice">
+                    This is an AI's impression, not proof. It is often wrong, especially about non-native writers.
+                    Do not use it to accuse anyone.
+                </p>
+            }
+
+            <label>@(_tab == Tab.Create ? "Describe what you need, including the facts to use" : "Your text")
+                <textarea id="input" class="paper" rows="11" maxlength="@Limits.MaxTextChars" @bind="_input" @bind:event="oninput"></textarea>
+            </label>
+            <TextStatsBar Text="@_input" />
+
+            @if (_provider is ProviderKind.Byok or ProviderKind.Auto)
+            {
+                <details open="@(_provider == ProviderKind.Byok)">
+                    <summary>Use my own Gemini key</summary>
+                    <label>Your Gemini key (optional)
+                        <input id="byok" type="password" autocomplete="off" @bind="_key" />
+                    </label>
+                    <p class="muted">The key stays in this tab's memory and is not stored.</p>
+                </details>
+            }
+            <p class="notice">
+                Cloud providers receive your text, and Google may use free-tier content to improve its products.
+                For sensitive writing choose Ollama.
+            </p>
+
+            <button type="button" class="primary" id="run" disabled="@(_busy || string.IsNullOrWhiteSpace(_input))" @onclick="RunAsync">
+                @(_busy ? "Working…" : ActionLabel)
+            </button>
+        </section>
+
+        <section class="panel result" aria-label="Result">
+            <h2>Result</h2>
+            <JobProgressPanel Progress="_session.Progress" LiveUpdates="_session.LiveUpdates" />
+            @if (_error is not null)
+            {
+                <p class="error" role="alert">@_error</p>
+            }
+            @if (_notice is not null)
+            {
+                <p class="muted">@_notice</p>
+            }
+            @if (_output is not null)
+            {
+                <textarea id="output" class="paper" rows="11" readonly="@(_tab != Tab.Create)" aria-label="Result text" @bind="_output" @bind:event="oninput"></textarea>
+                <button type="button" @onclick="CopyAsync">@(_copied ? "Copied" : "Copy")</button>
+                @if (_tab == Tab.Create && _outputType == CreateType.SlideOutline)
+                {
+                    <button type="button" class="gold" id="pptx" @onclick="DownloadSlidesAsync">Download PowerPoint</button>
+                    <p class="muted">Edit the outline first if you like. A line starting with "#" begins a new slide.</p>
+                }
+                @if (_issues.Count > 0)
+                {
+                    <ul class="issues">
+                        @foreach (var issue in _issues)
+                        {
+                            <li><del>@issue.Original</del> → <ins>@issue.Suggestion</ins> <small>@issue.Explanation</small></li>
+                        }
+                    </ul>
+                }
+                @if (_tab is Tab.Paraphrase or Tab.Humanize or Tab.Grammar)
+                {
+                    <DiffViewer Original="@_source" Changed="@_output" />
+                }
+            }
+            else if (_error is null && !_busy)
+            {
+                <p class="empty">Add your text, then choose @ActionLabel.</p>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    private enum Tab { Paraphrase, Humanize, Translate, Summarize, Grammar, AiCheck, Create, Citations, Similarity, Compare }
+
+    private static string Name(Tab tab) => tab == Tab.AiCheck ? "AI check" : tab.ToString();
+
+    private string ActionLabel => _tab switch
+    {
+        Tab.Grammar => "Check grammar",
+        Tab.AiCheck => "Check for AI",
+        _ => _tab.ToString()
+    };
+
+    private TargetLanguage _language;
+    private CreateType _createType;
+    private CreateType? _outputType;
+    private string _simText = "", _simSource = "";
+    private SimilarityResult? _similarity;
+
+    private void ClearSimilarity() => _similarity = null;
+
+    /// <summary>Lets the home page link straight to a tool, e.g. /writing?tool=grammar.</summary>
+    [SupplyParameterFromQuery(Name = "tool")] public string? Requested { get; set; }
+
+    private string? _applied;
+    private Tab _tab;
+    private ParaphraseMode _mode;
+    private SummaryFormat _format;
+    private ProviderKind _provider;
+    private string _key = "", _input = "", _source = "", _compareA = "", _compareB = "";
+    private string? _output, _error, _notice;
+    private IReadOnlyList<GrammarIssueDto> _issues = [];
+    private bool _busy, _copied, _compared;
+    private JobSession _session = default!;
+
+    protected override void OnInitialized() => _session = new JobSession(Hub, _ => InvokeAsync(StateHasChanged));
+
+    protected override void OnParametersSet()
+    {
+        if (Requested == _applied || _busy) return;
+        _applied = Requested;
+        if (Enum.TryParse<Tab>(Requested, true, out var tab) && Enum.IsDefined(tab) && tab != _tab) Select(tab);
+    }
+
+    private void Select(Tab tab)
+    {
+        _tab = tab;
+        Reset();
+    }
+
+    // A result for text that has since been edited would be misleading.
+    private void ClearComparison() => _compared = false;
+
+    private void Reset()
+    {
+        _output = _error = _notice = null;
+        _outputType = null;
+        _issues = [];
+        _copied = false;
+        _session.Clear();
+    }
+
+    private async Task ExtractAsync(IReadOnlyList<UploadFile> files)
+    {
+        Reset();
+        _busy = true;
+        var jobId = await _session.StartAsync(JobKind.ExtractText);
+        var result = await Api.ExtractTextAsync(files[0], jobId);
+        _session.Finish(result.IsSuccess ? null : result.Error);
+        _busy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        _input = result.Value!.Text;
+        _notice = result.Value.Truncated
+            ? $"Only the first {Limits.MaxTextChars:N0} characters were loaded."
+            : $"Loaded text from {result.Value.PageCount} page(s).";
+    }
+
+    private async Task RunAsync()
+    {
+        Reset();
+        _busy = true;
+        _source = _input;
+        var tab = _tab;
+        var createType = _createType;
+        var key = _provider is ProviderKind.Byok or ProviderKind.Auto ? _key : null;
+        var jobId = await _session.StartAsync(tab switch
+        {
+            Tab.Paraphrase => JobKind.Paraphrase,
+            Tab.Summarize => JobKind.Summarize,
+            Tab.Translate => JobKind.Translate,
+            Tab.Humanize => JobKind.Humanize,
+            Tab.AiCheck => JobKind.Detect,
+            Tab.Create => JobKind.Create,
+            _ => JobKind.Grammar
+        });
+        StateHasChanged();
+
+        if (tab == Tab.Grammar)
+        {
+            var result = await Api.CheckGrammarAsync(new GrammarRequest { Text = _source, Provider = _provider }, jobId, key);
+            Complete(result, r => (r.CorrectedText, r.Provider, r.UsedFallback));
+            if (result.IsSuccess) _issues = result.Value!.Issues;
+        }
+        else
+        {
+            var result = await (tab switch
+            {
+                Tab.Paraphrase => Api.ParaphraseAsync(new ParaphraseRequest { Text = _source, Mode = _mode, Provider = _provider }, jobId, key),
+                Tab.Summarize => Api.SummarizeAsync(new SummarizeRequest { Text = _source, Format = _format, Provider = _provider }, jobId, key),
+                Tab.Translate => Api.TranslateAsync(new TranslateRequest { Text = _source, Language = _language, Provider = _provider }, jobId, key),
+                Tab.Humanize => Api.HumanizeAsync(new HumanizeRequest { Text = _source, Provider = _provider }, jobId, key),
+                Tab.AiCheck => Api.DetectAsync(new DetectRequest { Text = _source, Provider = _provider }, jobId, key),
+                _ => Api.CreateAsync(new CreateRequest { Text = _source, Type = _createType, Provider = _provider }, jobId, key)
+            });
+            Complete(result, r => (r.Output, r.Provider, r.UsedFallback));
+            if (tab == Tab.Create && result.IsSuccess) _outputType = createType;
+        }
+
+        _busy = false;
+    }
+
+    private void Complete<T>(Result<T> result, Func<T, (string Output, ProviderKind Provider, bool Fallback)> read)
+    {
+        _session.Finish(result.IsSuccess ? null : result.Error);
+        if (!result.IsSuccess)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        var (output, provider, fallback) = read(result.Value!);
+        _output = output;
+        _notice = $"Answered by {(provider == ProviderKind.Byok ? "your Gemini key" : provider.ToString())}{(fallback ? " after a fallback" : "")}.";
+    }
+
+    private async Task DownloadSlidesAsync()
+    {
+        _error = null;
+        var slides = PptxWriter.ParseOutline(_output);
+        if (slides.Count == 0)
+        {
+            _error = "The outline is empty.";
+            return;
+        }
+
+        await Browser.SaveFileAsync("presentation.pptx", PptxWriter.ContentType, PptxWriter.Create(slides));
+    }
+
+    private async Task CopyAsync() => _copied = await Browser.CopyAsync(_output!);
+
+    public ValueTask DisposeAsync() => _session.DisposeAsync();
+}

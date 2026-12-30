@@ -1,0 +1,14 @@
+@inherits LayoutComponentBase
+
+<PanelShell Title="My workspace" Body="Body">
+    <Links>
+        <NavLink href="app">Dashboard</NavLink>
+        <NavLink href="pdf">PDF Studio</NavLink>
+        <NavLink href="writing">Writing Studio</NavLink>
+        <NavLink href="images">Image Studio</NavLink>
+        <NavLink href="account">Account</NavLink>
+        <AuthorizeView Roles="@AccountRules.AdminRole">
+            <NavLink href="admin" Match="NavLinkMatch.All">Admin panel</NavLink>
+        </AuthorizeView>
+    </Links>
+</PanelShell>

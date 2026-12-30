@@ -1,0 +1,358 @@
+@page "/images"
+@layout CustomerLayout
+@attribute [Authorize]
+@using System.IO.Compression
+@using AklatKamay.Shared.Images
+@inject IBrowser Browser
+
+<PageTitle>Image Studio - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>Image Studio</h1>
+    <p>Your pictures are edited in this browser and are never uploaded.</p>
+</header>
+
+<div class="tabs" role="tablist" aria-label="Image tools">
+    @foreach (var tool in Tools)
+    {
+        <button type="button" role="tab" id="@($"tool-{tool.Key}")" aria-selected="@(tool == _tool ? "true" : "false")"
+                class="@(tool == _tool ? "active" : "")" disabled="@_busy" @onclick="() => SelectTool(tool)">@tool.Name</button>
+    }
+</div>
+
+<div class="studio">
+    <section class="panel workspace">
+        <p class="help">@_tool.Help</p>
+        <DropZone @key="_tool.Key" Label="@_tool.DropLabel" Accept=".jpg,.jpeg,.png,.webp,.gif,.bmp" Multiple="_tool.Multiple" OnFiles="AddFilesAsync" />
+
+        @if (_pictures.Count > 0)
+        {
+            <ul class="files thumbs">
+                @foreach (var picture in _pictures)
+                {
+                    <li @key="picture.File.Id">
+                        <img src="@picture.Info.Preview" alt="" />
+                        <span class="file-name">@picture.File.Name <small>@picture.Info.Width × @picture.Info.Height, @Size(picture.File.Content.Length)</small></span>
+                        <span class="file-actions"><button type="button" class="icon" aria-label="Remove" @onclick="() => Remove(picture)">✕</button></span>
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (_tool.Key == "crop" && _pictures.Count > 0)
+        {
+            var info = _pictures[0].Info;
+            <p class="muted">Drag over the picture to choose what to keep, or type the numbers.</p>
+            <div class="cropper" @ref="_cropper" style="@CropperStyle(info)" @onpointerdown="StartDragAsync" @onpointermove="Drag" @onpointerup="EndDrag" @onpointercancel="EndDrag">
+                <img src="@info.Preview" alt="Picture to crop" />
+                <div class="box" style="@BoxStyle(info)"></div>
+            </div>
+        }
+    </section>
+
+    <aside class="panel controls" aria-label="Options">
+        @switch (_tool.Key)
+        {
+            case "resize":
+                <label>Resize by
+                    <select id="resize-mode" @bind="_byPercent">
+                        <option value="@false">Pixels</option>
+                        <option value="@true">Percent</option>
+                    </select>
+                </label>
+                @if (_byPercent)
+                {
+                    <label>Percent <input id="percent" type="number" min="1" max="500" @bind="_percent" /></label>
+                }
+                else
+                {
+                    <div class="pair">
+                        <label>Width <input id="width" type="number" min="1" placeholder="auto" @bind="_width" /></label>
+                        <label>Height <input id="height" type="number" min="1" placeholder="auto" @bind="_height" /></label>
+                    </div>
+                    <label class="check"><input id="keep" type="checkbox" @bind="_keepShape" /> Keep the shape (no stretching)</label>
+                }
+                break;
+
+            case "shrink":
+                <label>Save as
+                    <select id="shrink-type" @bind="_shrinkType">
+                        <option value="@ImagePlan.WebP">WebP (smallest)</option>
+                        <option value="@ImagePlan.Jpeg">JPG (works everywhere)</option>
+                    </select>
+                </label>
+                <label>Quality: @_quality% <input id="quality" type="range" min="20" max="95" @bind="_quality" @bind:event="oninput" /></label>
+                <label>Longest side, in pixels <input id="max-side" type="number" min="1" placeholder="keep as is" @bind="_maxSide" /></label>
+                break;
+
+            case "convert":
+                <label>Convert to
+                    <select id="convert-type" @bind="_convertType">
+                        <option value="@ImagePlan.Jpeg">JPG</option>
+                        <option value="@ImagePlan.Png">PNG</option>
+                        <option value="@ImagePlan.WebP">WebP</option>
+                    </select>
+                </label>
+                <p class="muted">JPG has no transparency, so see-through areas become white. An animated GIF keeps only its first frame.</p>
+                break;
+
+            case "crop":
+                <label>Shape
+                    <select id="shape" value="@_shape" @onchange="e => SetShape((string)e.Value!)">
+                        <option value="">Any</option>
+                        <option value="1">Square 1:1</option>
+                        <option value="4:3">4:3</option>
+                        <option value="16:9">16:9</option>
+                    </select>
+                </label>
+                <div class="pair">
+                    <label>Left <input id="crop-x" type="number" min="0" @bind="_x" /></label>
+                    <label>Top <input id="crop-y" type="number" min="0" @bind="_y" /></label>
+                    <label>Width <input id="crop-width" type="number" min="1" @bind="_w" /></label>
+                    <label>Height <input id="crop-height" type="number" min="1" @bind="_h" /></label>
+                </div>
+                break;
+        }
+
+        <button type="button" class="primary" id="run" disabled="@(_busy || _pictures.Count == 0)" @onclick="RunAsync">
+            @(_busy ? "Working…" : _tool.Action)
+        </button>
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+        @if (_done is not null)
+        {
+            <p class="success" role="status">@_done</p>
+        }
+    </aside>
+</div>
+
+@code {
+    private sealed record Tool(string Key, string Name, string Action, bool Multiple, string DropLabel, string Help);
+    private sealed record Picture(UploadFile File, ImageInfo Info, string Type);
+
+    private static readonly Tool[] Tools =
+    [
+        new("resize", "Resize", "Resize and download", true, "Add pictures to resize", "Set a new size. Several pictures can be done at once."),
+        new("shrink", "Compress", "Compress and download", true, "Add pictures to compress", "Lower quality or size to make files smaller."),
+        new("convert", "Convert", "Convert and download", true, "Add pictures to convert", "Save JPG, PNG, WebP, GIF or BMP pictures in another format."),
+        new("crop", "Crop", "Crop and download", false, "Add a picture to crop", "Keep only part of a picture.")
+    ];
+
+    [SupplyParameterFromQuery(Name = "tool")] public string? Requested { get; set; }
+
+    private string? _applied;
+    private Tool _tool = Tools[0];
+    private readonly List<Picture> _pictures = [];
+    private bool _busy;
+    private string? _error, _done;
+
+    private bool _byPercent, _keepShape = true;
+    private int _percent = 50, _quality = 70;
+    private int? _width, _height, _maxSide;
+    private string _shrinkType = ImagePlan.WebP, _convertType = ImagePlan.Jpeg;
+    private string _shape = "";
+    private int _x, _y, _w, _h;
+    private ElementReference _cropper;
+    private (double X, double Y, double Scale)? _drag;
+
+    protected override void OnParametersSet()
+    {
+        if (Requested == _applied || _busy) return;
+        _applied = Requested;
+        var tool = Tools.FirstOrDefault(t => t.Key.Equals(Requested, StringComparison.OrdinalIgnoreCase));
+        if (tool is not null && tool != _tool) SelectTool(tool);
+    }
+
+    private void SelectTool(Tool tool)
+    {
+        _tool = tool;
+        _pictures.Clear();
+        _error = _done = null;
+    }
+
+    private async Task AddFilesAsync(IReadOnlyList<UploadFile> files)
+    {
+        _error = _done = null;
+        if (!_tool.Multiple) _pictures.Clear();
+        var failed = new List<string>();
+
+        foreach (var file in files)
+        {
+            var type = TypeOf(file.Name);
+            var info = await Browser.ReadImageAsync(file.Content, type);
+            if (info is null) failed.Add(file.Name);
+            else _pictures.Add(new(file, info, type));
+        }
+
+        if (failed.Count > 0) _error = $"Could not open: {string.Join(", ", failed)}";
+        if (_tool.Key == "crop" && _pictures.Count > 0) SetShape(_shape);
+    }
+
+    private void Remove(Picture picture)
+    {
+        _pictures.Remove(picture);
+        _error = _done = null;
+    }
+
+    private async Task RunAsync()
+    {
+        _busy = true;
+        _error = _done = null;
+        try
+        {
+            var results = new List<(string Name, byte[] Content, string Type)>();
+            long before = 0, after = 0;
+            var kept = 0;
+
+            foreach (var picture in _pictures)
+            {
+                var edit = Plan(picture);
+                if (ImagePlan.Check(edit, picture.Info.Width, picture.Info.Height) is { } problem)
+                {
+                    _error = problem;
+                    return;
+                }
+
+                var output = await Browser.EditImageAsync(picture.File.Content, picture.Type, edit);
+                if (output is null)
+                {
+                    _error = $"Could not process {picture.File.Name}. It may be too large for this device.";
+                    return;
+                }
+
+                var (content, type) = (output.Content, output.Type);
+                // Compressing must never hand back a bigger file.
+                if (_tool.Key == "shrink" && content.Length >= picture.File.Content.Length)
+                {
+                    (content, type) = (picture.File.Content, picture.Type);
+                    kept++;
+                }
+
+                before += picture.File.Content.Length;
+                after += content.Length;
+                results.Add((Path.GetFileNameWithoutExtension(picture.File.Name) + Suffix + ImagePlan.Extension(type), content, type));
+            }
+
+            if (results.Count == 1) await Browser.SaveFileAsync(results[0].Name, results[0].Type, results[0].Content);
+            else await Browser.SaveFileAsync("aklatkamay-images.zip", "application/zip", Zip(results));
+
+            _done = Summary(results.Count, before, after, kept);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private ImageEdit Plan(Picture picture)
+    {
+        var (width, height) = (picture.Info.Width, picture.Info.Height);
+        var same = ImagePlan.SameType(picture.Type);
+        switch (_tool.Key)
+        {
+            case "resize":
+                var size = _byPercent
+                    ? ImagePlan.Scale(width, height, _percent / 100.0)
+                    : ImagePlan.Resize(width, height, _width, _height, _keepShape);
+                return ImagePlan.Whole(width, height, same) with { Width = size.Width, Height = size.Height };
+            case "shrink":
+                var small = ImagePlan.FitWithin(width, height, _maxSide);
+                return ImagePlan.Whole(width, height, _shrinkType, _quality / 100.0) with { Width = small.Width, Height = small.Height };
+            case "crop":
+                return new(same, 0.92, _w, _h, _x, _y, _w, _h);
+            default:
+                return ImagePlan.Whole(width, height, _convertType);
+        }
+    }
+
+    private string Suffix => _tool.Key switch { "resize" => "-resized", "shrink" => "-compressed", "crop" => "-cropped", _ => "" };
+
+    private string Summary(int count, long before, long after, int kept)
+    {
+        var what = count == 1 ? "1 picture downloaded" : $"{count} pictures downloaded in a ZIP file";
+        if (_tool.Key != "shrink") return $"{what}.";
+        var note = kept > 0 ? $" {kept} could not be made smaller, so the original was kept." : "";
+        return $"{what}: {Size(before)} became {Size(after)}.{note}";
+    }
+
+    private static byte[] Zip(List<(string Name, byte[] Content, string Type)> files)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, content, _) in files)
+            {
+                var unique = name;
+                for (var i = 2; !used.Add(unique); i++)
+                    unique = $"{Path.GetFileNameWithoutExtension(name)}-{i}{Path.GetExtension(name)}";
+                using var entry = archive.CreateEntry(unique, CompressionLevel.NoCompression).Open();
+                entry.Write(content);
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
+    private void SetShape(string shape)
+    {
+        _shape = shape;
+        if (_pictures.Count == 0) return;
+        var info = _pictures[0].Info;
+        (_x, _y, _w, _h) = Ratio is { } ratio
+            ? ImagePlan.Centre(info.Width, info.Height, ratio)
+            : (0, 0, info.Width, info.Height);
+    }
+
+    private double? Ratio => _shape switch { "1" => 1, "4:3" => 4.0 / 3, "16:9" => 16.0 / 9, _ => null };
+
+    private async Task StartDragAsync(PointerEventArgs e)
+    {
+        var shown = await Browser.WidthOfAsync(_cropper);
+        if (shown <= 0) return;
+        var scale = _pictures[0].Info.Width / shown;
+        _drag = (e.OffsetX, e.OffsetY, scale);
+        _done = null;
+    }
+
+    private void Drag(PointerEventArgs e)
+    {
+        if (_drag is not { } start || e.Buttons == 0) return;
+        var info = _pictures[0].Info;
+        int Across(double value) => Math.Clamp((int)Math.Round(value * start.Scale), 0, info.Width);
+        int Down(double value) => Math.Clamp((int)Math.Round(value * start.Scale), 0, info.Height);
+
+        var (fromX, fromY, toX, toY) = (Across(start.X), Down(start.Y), Across(e.OffsetX), Down(e.OffsetY));
+        var (width, height) = (Math.Abs(toX - fromX), Math.Abs(toY - fromY));
+        if (Ratio is { } ratio)
+        {
+            // Shrink the longer side so the box keeps its shape and stays inside the picture.
+            if (width > height * ratio) width = (int)Math.Round(height * ratio);
+            else height = (int)Math.Round(width / ratio);
+        }
+
+        if (width < 1 || height < 1) return;
+        (_x, _y, _w, _h) = (toX < fromX ? fromX - width : fromX, toY < fromY ? fromY - height : fromY, width, height);
+    }
+
+    private void EndDrag() => _drag = null;
+
+    private string BoxStyle(ImageInfo info) => FormattableString.Invariant(
+        $"left:{100.0 * _x / info.Width}%;top:{100.0 * _y / info.Height}%;width:{100.0 * _w / info.Width}%;height:{100.0 * _h / info.Height}%");
+
+    // The drag area must be exactly the size of the picture, so its width is capped to keep it under 60% of the screen height.
+    private static string CropperStyle(ImageInfo info) =>
+        FormattableString.Invariant($"max-width:calc(60vh * {(double)info.Width / info.Height})");
+
+    private static string TypeOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" => ImagePlan.Jpeg,
+        ".png" => ImagePlan.Png,
+        ".webp" => ImagePlan.WebP,
+        ".gif" => "image/gif",
+        _ => "image/bmp"
+    };
+
+    private static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576.0:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+}

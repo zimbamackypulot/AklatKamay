@@ -1,0 +1,141 @@
+@inject IAccountApi Account
+@inject NavigationManager Navigation
+
+<div class="page-head"><h1>Account</h1></div>
+
+<div class="settings">
+    <form class="panel" @onsubmit="SaveProfileAsync" novalidate>
+        <h2>Your details</h2>
+        <p class="muted">@_email</p>
+        <label>Name <input id="profile-name" maxlength="80" @bind="_profile.Name" @bind:event="oninput" /></label>
+        @Message(_profileMessage)
+        <button type="submit" class="primary">Save name</button>
+    </form>
+
+    <form class="panel" @onsubmit="ChangePasswordAsync" novalidate>
+        <h2>Password</h2>
+        <label>Current password <input id="current" type="password" autocomplete="current-password" @bind="_change.CurrentPassword" @bind:event="oninput" /></label>
+        <label>New password <input id="new" type="password" autocomplete="new-password" @bind="_change.NewPassword" @bind:event="oninput" /></label>
+        @Message(_passwordMessage)
+        <button type="submit" class="primary">Change password</button>
+    </form>
+
+    <section class="panel two-step">
+        <h2>Two-step login</h2>
+        @if (_recovery is not null)
+        {
+            <p class="success" role="status">Two-step login is on. Save these recovery codes now; they are not shown again. Each works once if you lose your phone.</p>
+            <ul class="codes">
+                @foreach (var item in _recovery)
+                {
+                    <li><code>@item</code></li>
+                }
+            </ul>
+        }
+        else if (_twoStep)
+        {
+            <p class="success">On. Logging in needs a code from your phone.</p>
+            <label>Your password <input id="off-password" type="password" autocomplete="current-password" @bind="_off.Password" @bind:event="oninput" /></label>
+            <button type="button" id="two-step-off" @onclick="DisableTwoStepAsync" disabled="@string.IsNullOrEmpty(_off.Password)">Turn off</button>
+        }
+        else if (_setup is null)
+        {
+            <p class="muted">Ask for a code from your phone as well as your password. You need an authenticator app such as Google Authenticator or Microsoft Authenticator.</p>
+            <button type="button" id="two-step-start" class="primary" @onclick="SetupTwoStepAsync">Set up two-step login</button>
+        }
+        else
+        {
+            <p class="muted">In your authenticator app, add an account, choose to enter a setup key, and type this key:</p>
+            <p class="key"><code>@Grouped(_setup.Key)</code></p>
+            <p><a href="@_setup.Uri">Or open it in an authenticator on this device</a></p>
+            <label>6-digit code from the app <input id="two-step-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" @bind="_code.Code" @bind:event="oninput" /></label>
+            <button type="button" id="two-step-on" class="primary" @onclick="EnableTwoStepAsync">Turn on</button>
+        }
+        @Message(_twoStepMessage)
+    </section>
+
+    @if (!_isAdmin)
+    {
+        <form class="panel" @onsubmit="DeleteAsync" novalidate>
+            <h2>Delete account</h2>
+            <p class="muted">This removes your account for good. It can't be undone.</p>
+            <label>Your password <input id="delete-password" type="password" autocomplete="current-password" @bind="_delete.Password" @bind:event="oninput" /></label>
+            @Message(_deleteMessage)
+            <button type="submit" class="primary danger" disabled="@string.IsNullOrEmpty(_delete.Password)">Delete my account</button>
+        </form>
+    }
+</div>
+
+@code {
+    private readonly UpdateProfileRequest _profile = new();
+    private ChangePasswordRequest _change = new();
+    private readonly DeleteAccountRequest _delete = new();
+    private (bool Ok, string Text)? _profileMessage, _passwordMessage, _deleteMessage;
+    private string _email = "";
+    private bool _isAdmin, _twoStep;
+    private TwoStepSetupDto? _setup;
+    private string[]? _recovery;
+    private readonly TwoStepCodeRequest _code = new();
+    private readonly DeleteAccountRequest _off = new();
+    private (bool Ok, string Text)? _twoStepMessage;
+
+    private static string Grouped(string key) => string.Join(' ', key.Chunk(4).Select(c => new string(c)));
+
+    private async Task SetupTwoStepAsync()
+    {
+        var result = await Account.SetupTwoStepAsync();
+        _setup = result.Value;
+        _twoStepMessage = result.IsSuccess ? null : (false, result.Error!);
+    }
+
+    private async Task EnableTwoStepAsync()
+    {
+        var result = await Account.EnableTwoStepAsync(_code);
+        _twoStepMessage = result.IsSuccess ? null : (false, result.Error!);
+        if (result.IsSuccess) (_recovery, _twoStep, _setup) = (result.Value, true, null);
+    }
+
+    private async Task DisableTwoStepAsync()
+    {
+        var result = await Account.DisableTwoStepAsync(_off);
+        _twoStepMessage = result.IsSuccess ? (true, "Two-step login is off.") : (false, result.Error!);
+        if (result.IsSuccess) (_twoStep, _off.Password) = (false, "");
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await Account.MeAsync();
+        if (user is null) return;
+        (_profile.Name, _email, _isAdmin, _twoStep) = (user.Name, user.Email, user.IsAdmin, user.TwoStep);
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        if (Validation.FirstError(_profile) is { } error) { _profileMessage = (false, error); return; }
+        var result = await Account.UpdateProfileAsync(_profile);
+        _profileMessage = result.IsSuccess ? (true, "Name saved. It updates in the menu next time you load the page.") : (false, result.Error!);
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        if (Validation.FirstError(_change) is { } error) { _passwordMessage = (false, error); return; }
+        var result = await Account.ChangePasswordAsync(_change);
+        _passwordMessage = result.IsSuccess ? (true, "Password changed.") : (false, result.Error!);
+        if (result.IsSuccess) _change = new();
+    }
+
+    private async Task DeleteAsync()
+    {
+        var result = await Account.DeleteAccountAsync(_delete);
+        if (result.IsSuccess) Navigation.NavigateTo("", forceLoad: true);
+        else _deleteMessage = (false, result.Error!);
+    }
+
+    private static RenderFragment Message((bool Ok, string Text)? message) => __builder =>
+    {
+        if (message is { } m)
+        {
+            <p class="@(m.Ok ? "success" : "error")" role="@(m.Ok ? "status" : "alert")">@m.Text</p>
+        }
+    };
+}

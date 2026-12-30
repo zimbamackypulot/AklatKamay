@@ -1,0 +1,21 @@
+<Router AppAssembly="@typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+    <Found Context="routeData">
+        <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(PublicLayout)">
+            <Authorizing>
+                <p class="muted" role="status" style="text-align:center">Checking your sign-in…</p>
+            </Authorizing>
+            <NotAuthorized Context="state">
+                @if (state.User.Identity?.IsAuthenticated == true)
+                {
+                    <h1>No access</h1>
+                    <p>This page is for administrators. <a href="app">Go to your dashboard</a></p>
+                }
+                else
+                {
+                    <RedirectToLogin />
+                }
+            </NotAuthorized>
+        </AuthorizeRouteView>
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+</Router>

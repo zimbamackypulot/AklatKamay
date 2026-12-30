@@ -1,0 +1,46 @@
+<div class="diff">
+    <label class="check">
+        <input type="checkbox" @bind="_sideBySide" /> Side by side
+    </label>
+    @if (_sideBySide)
+    {
+        <div class="columns">
+            <div>
+                <h4>Original</h4>
+                <pre class="diff-old">@foreach (var s in _segments.Where(s => s.Operation != DiffOperation.Insert)) { @Mark(s) }</pre>
+            </div>
+            <div>
+                <h4>Changed</h4>
+                <pre class="diff-new">@foreach (var s in _segments.Where(s => s.Operation != DiffOperation.Delete)) { @Mark(s) }</pre>
+            </div>
+        </div>
+    }
+    else
+    {
+        <pre class="diff-inline">@foreach (var s in _segments) { @Mark(s) }</pre>
+    }
+</div>
+
+@code {
+    [Parameter] public string Original { get; set; } = "";
+    [Parameter] public string Changed { get; set; } = "";
+
+    private bool _sideBySide = true;
+    private IReadOnlyList<DiffSegment> _segments = [];
+    private (string, string)? _compared;
+
+    protected override void OnParametersSet()
+    {
+        if (_compared == (Original, Changed)) return;
+        _compared = (Original, Changed);
+        _segments = TextDiff.Compare(Original, Changed);
+    }
+
+    private static RenderFragment Mark(DiffSegment segment) => builder =>
+    {
+        var tag = segment.Operation switch { DiffOperation.Insert => "ins", DiffOperation.Delete => "del", _ => "span" };
+        builder.OpenElement(0, tag);
+        builder.AddContent(1, segment.Text);
+        builder.CloseElement();
+    };
+}

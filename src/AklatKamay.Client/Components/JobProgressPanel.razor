@@ -1,0 +1,26 @@
+@if (Progress is not null)
+{
+    <div class="job @Progress.Status.ToString().ToLowerInvariant()" role="status" aria-live="polite">
+        <div class="job-head">
+            <span class="badge">@Progress.Status</span>
+            @if (Progress.Message != Progress.Status.ToString())
+            {
+                <span>@Progress.Message</span>
+            }
+        </div>
+        <progress max="@Progress.TotalSteps" value="@Progress.Step">@Progress.Step of @Progress.TotalSteps</progress>
+        @if (Progress.Error is not null)
+        {
+            <p class="error">@Progress.Error</p>
+        }
+        @if (!LiveUpdates)
+        {
+            <p class="muted">Live updates are unavailable. Your job still runs.</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public JobProgressDto? Progress { get; set; }
+    [Parameter] public bool LiveUpdates { get; set; } = true;
+}

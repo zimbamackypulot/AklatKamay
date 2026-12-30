@@ -1,0 +1,6 @@
+@page "/admin/account"
+@layout AdminLayout
+@attribute [Authorize(Roles = AccountRules.AdminRole)]
+
+<PageTitle>Admin account - AklatKamay</PageTitle>
+<AccountSettings />

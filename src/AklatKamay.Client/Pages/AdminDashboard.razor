@@ -1,0 +1,143 @@
+@page "/admin"
+@layout AdminLayout
+@attribute [Authorize(Roles = AccountRules.AdminRole)]
+@inject IAccountApi Account
+
+<PageTitle>Admin dashboard - AklatKamay</PageTitle>
+<div class="page-head">
+    <h1>Dashboard</h1>
+    <p>Accounts, tool use and service status.</p>
+</div>
+
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+
+@if (_data is null)
+{
+    if (_error is null)
+    {
+        <p class="muted" role="status">Loading…</p>
+    }
+}
+else
+{
+    <dl class="stats cards-stats">
+        <div><dt>Customers</dt><dd data-stat="customers">@_data.Customers</dd></div>
+        <div><dt>New in 7 days</dt><dd data-stat="new">@Days.Sum(d => d.Count)</dd></div>
+        <div><dt>Disabled accounts</dt><dd data-stat="disabled">@_data.Disabled</dd></div>
+        <div><dt>Jobs run</dt><dd data-stat="jobs">@_data.JobsRun</dd></div>
+        <div><dt>Failed jobs</dt><dd data-stat="failed">@_data.FailedJobs</dd></div>
+    </dl>
+    <p class="muted">
+        Jobs are counted since the server started, @_data.CountingSince.ToLocalTime().ToString("d MMM, HH:mm").
+        Image tools run on the visitor's device, so they aren't counted.
+    </p>
+    <p><button type="button" id="refresh" @onclick="LoadAsync">Refresh</button></p>
+
+    <div class="dash">
+        <section class="panel">
+            <h2>Sign-ups, last 7 days</h2>
+            <ol class="columns-chart">
+                @foreach (var day in Days)
+                {
+                    <li title="@($"{day.Date:dddd d MMMM}: {day.Count}")">
+                        <span>@day.Count</span>
+                        <span class="plot" aria-hidden="true"><span class="bar" style="height:@Percent(day.Count, Days.Max(d => d.Count))"></span></span>
+                        <span>@day.Date.ToString("ddd")</span>
+                    </li>
+                }
+            </ol>
+        </section>
+
+        <section class="panel">
+            <h2>Most used tools</h2>
+            @if (_data.Tools.Length == 0)
+            {
+                <p class="muted">No jobs yet. They appear here once someone uses a PDF or AI tool.</p>
+            }
+            else
+            {
+                <ul class="rows-chart">
+                    @foreach (var tool in _data.Tools.Take(6))
+                    {
+                        <li title="@($"{Name(tool.Kind)}: {tool.Count}")">
+                            <span>@Name(tool.Kind)</span>
+                            <span aria-hidden="true"><span class="bar" style="width:@Percent(tool.Count, _data.Tools[0].Count)"></span></span>
+                            <b>@tool.Count</b>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Newest customers</h2>
+            @if (_data.Newest.Length == 0)
+            {
+                <p class="muted">Nobody has signed up yet.</p>
+            }
+            else
+            {
+                <ul class="plain">
+                    @foreach (var user in _data.Newest)
+                    {
+                        <li><span>@user.Name<br /><small>@user.Email</small></span> <small>@user.CreatedAt.ToLocalTime().ToString("d MMM")</small></li>
+                    }
+                </ul>
+                <p><a href="admin/users">Manage all users</a></p>
+            }
+        </section>
+
+        <section class="panel">
+            <h2>Services</h2>
+            <ul class="plain">
+                @foreach (var provider in _data.Providers)
+                {
+                    <li>
+                        <span>@provider.Provider</span>
+                        <span class="@(provider.Configured ? "on" : "off")">@(provider.Configured ? (provider.Provider == ProviderKind.Ollama ? "✓ Turned on" : "✓ Key set") : "! Not set up")</span>
+                    </li>
+                }
+                <li>
+                    <span>Password reset email</span>
+                    <span class="@(_data.EmailConfigured ? "on" : "off")">@(_data.EmailConfigured ? "✓ Set up" : "! Not set up")</span>
+                </li>
+            </ul>
+            <p class="muted">This shows your settings, not whether the service answers right now.</p>
+        </section>
+    </div>
+}
+
+@code {
+    private AdminDashboardDto? _data;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var result = await Account.DashboardAsync();
+        _error = result.Error;
+        if (result.IsSuccess) _data = result.Value;
+    }
+
+    /// <summary>Today and the six days before it, in the admin's own time zone.</summary>
+    private (DateTime Date, int Count)[] Days => Enumerable.Range(0, 7)
+        .Select(i => DateTime.Today.AddDays(i - 6))
+        .Select(date => (date, _data!.RecentSignUps.Count(s => s.ToLocalTime().Date == date)))
+        .ToArray();
+
+    private static string Percent(int value, int largest) =>
+        FormattableString.Invariant($"{(largest == 0 ? 0 : 100.0 * value / largest)}%");
+
+    private static string Name(JobKind kind) => kind switch
+    {
+        JobKind.ImagesToPdf => "Images to PDF",
+        JobKind.Compress => "Clean up PDF",
+        JobKind.ExtractText => "Read PDF text",
+        JobKind.Detect => "AI check",
+        _ => kind.ToString()
+    };
+}

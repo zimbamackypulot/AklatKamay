@@ -1,0 +1,15 @@
+@{ var stats = TextStats.Analyze(Text); }
+<dl class="stats">
+    <div><dt>Words</dt><dd data-stat="words">@stats.Words</dd></div>
+    <div><dt>Characters</dt><dd data-stat="characters">@stats.Characters</dd></div>
+    <div><dt>No spaces</dt><dd data-stat="nospaces">@stats.CharactersNoSpaces</dd></div>
+    <div><dt>Sentences</dt><dd data-stat="sentences">@stats.Sentences</dd></div>
+    <div><dt>Reading time</dt><dd data-stat="reading">@Reading(stats.ReadingTime)</dd></div>
+</dl>
+
+@code {
+    [Parameter] public string Text { get; set; } = "";
+
+    private static string Reading(TimeSpan time) =>
+        time.TotalSeconds < 60 ? $"{(int)time.TotalSeconds} sec" : $"{(int)Math.Ceiling(time.TotalMinutes)} min";
+}

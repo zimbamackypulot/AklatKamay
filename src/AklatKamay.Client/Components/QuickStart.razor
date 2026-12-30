@@ -1,0 +1,34 @@
+<section class="quick">
+    <div>
+        <h2>Start with what you have</h2>
+        <p class="muted">Not sure which tool to use? Pick what you're working with.</p>
+    </div>
+    <div>
+        <div class="chips" role="group" aria-label="What you have">
+            @foreach (var (name, _) in Kinds)
+            {
+                <button type="button" data-kind="@name" aria-pressed="@(_kind == name ? "true" : "false")" @onclick="() => _kind = name">@name</button>
+            }
+        </div>
+        <p class="muted">Popular things to do</p>
+        <ul class="popular">
+            @foreach (var tool in Kinds.Single(k => k.Name == _kind).Keys.Select(ToolList.Get))
+            {
+                <li @key="tool.Key">
+                    <a class="@tool.Studio" href="@tool.Url"><span class="tile"><ToolIcon Name="@tool.Key" /></span>@tool.Name<span class="arrow" aria-hidden="true">↗</span></a>
+                </li>
+            }
+        </ul>
+    </div>
+</section>
+
+@code {
+    private static readonly (string Name, string[] Keys)[] Kinds =
+    [
+        ("PDF", ["merge", "split", "rotate", "compress"]),
+        ("Images", ["resize", "shrink", "convert", "crop"]),
+        ("Text", ["paraphrase", "grammar", "summarize", "translate"])
+    ];
+
+    private string _kind = "PDF";
+}

@@ -1,0 +1,60 @@
+<section class="catalog" id="tools">
+    <div class="catalog-head">
+        <div>
+            <h2>Everything you need for documents and writing</h2>
+            <p class="muted">Pick a tool to get started.</p>
+        </div>
+        <label class="finder">
+            <ToolIcon Name="search" />
+            <input id="tool-search" type="search" aria-label="Search tools" placeholder="Search tools" @bind="_search" @bind:event="oninput" />
+        </label>
+    </div>
+
+    <div class="chips" role="group" aria-label="Show">
+        @foreach (var (value, label) in Filters)
+        {
+            <button type="button" data-filter="@(value ?? "all")" aria-pressed="@(_studio == value ? "true" : "false")" @onclick="() => _studio = value">@label</button>
+        }
+    </div>
+    <p class="muted count" role="status">@Shown.Length @(Shown.Length == 1 ? "tool" : "tools")</p>
+
+    <div class="toc">
+    @foreach (var group in Shown.GroupBy(t => t.Group))
+    {
+        <div class="group">
+            <h3>@group.Key <small>@group.Count() @(group.Count() == 1 ? "tool" : "tools")</small></h3>
+            <ul class="cards">
+                @foreach (var tool in group)
+                {
+                    <li @key="tool.Key">
+                        <a class="tool @tool.Studio" href="@tool.Url">
+                            <span class="tile"><ToolIcon Name="@tool.Key" /></span>
+                            <span class="arrow" aria-hidden="true">↗</span>
+                            <strong>@tool.Name</strong>
+                            <span class="help-text">@tool.Help</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+
+    </div>
+
+    @if (Shown.Length == 0)
+    {
+        <p class="empty">No tool matches "@_search". Try "PDF" or "grammar".</p>
+    }
+</section>
+
+@code {
+    private static readonly (string? Value, string Label)[] Filters = [(null, "All tools"), ("pdf", "PDF tools"), ("images", "Image tools"), ("writing", "Writing tools")];
+
+    private string _search = "";
+    private string? _studio;
+
+    private Tool[] Shown => ToolList.All
+        .Where(t => _studio is null || t.Studio == _studio)
+        .Where(t => $"{t.Name} {t.Help} {t.Group} {t.Studio}".Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase))
+        .ToArray();
+}

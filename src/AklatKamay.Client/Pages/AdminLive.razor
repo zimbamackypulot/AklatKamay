@@ -1,0 +1,124 @@
+@page "/admin/monitor"
+@layout AdminLayout
+@attribute [Authorize(Roles = AccountRules.AdminRole)]
+@implements IDisposable
+@inject IAdminHubClient Admin
+
+<PageTitle>Live monitor - AklatKamay</PageTitle>
+<h1>Live monitor</h1>
+
+<p class="muted">Only job details are shown here. Documents and text never reach this page.</p>
+
+@if (_data is null)
+{
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+        <button type="button" @onclick="ConnectAsync">Try again</button>
+    }
+    else
+    {
+        <p class="muted" role="status">Connecting…</p>
+    }
+}
+else
+{
+    <p>
+        <span class="badge @(_connected ? "live" : "")">@(_connected ? "Live" : "Disconnected")</span>
+        Updated @_data.GeneratedAt.ToLocalTime().ToString("HH:mm:ss")
+    </p>
+    <dl class="stats cards-stats">
+        <div><dt>Active jobs</dt><dd data-stat="active">@_data.ActiveJobs.Count</dd></div>
+        <div><dt>Total jobs</dt><dd data-stat="total">@_data.TotalJobs</dd></div>
+        <div><dt>Average duration</dt><dd data-stat="duration">@_data.AverageDurationMs.ToString("0") ms</dd></div>
+        <div><dt>Error rate</dt><dd data-stat="errors">@_data.ErrorRate.ToString("P0")</dd></div>
+        <div><dt>Fallback rate</dt><dd data-stat="fallbacks">@_data.FallbackRate.ToString("P0")</dd></div>
+        <div><dt>Rate limits</dt><dd data-stat="ratelimits">@_data.RateLimitCount</dd></div>
+        <div><dt>Files cleaned</dt><dd data-stat="cleaned">@_data.FilesCleaned</dd></div>
+        <div><dt>Awaiting download</dt><dd data-stat="pending">@_data.FilesPending</dd></div>
+    </dl>
+    <p class="muted">
+        @(_data.LastCleanupAt is { } at ? $"Last temp file removed at {at.ToLocalTime():HH:mm:ss}." : "No temp files removed yet.")
+    </p>
+
+    <h2>Active</h2>
+    @Table(_data.ActiveJobs)
+    <h2>Recent</h2>
+    @Table(_data.RecentJobs)
+}
+
+@code {
+    private string? _error;
+    private bool _connected;
+    private AdminTelemetryDto? _data;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Admin.TelemetryReceived += OnTelemetry;
+        Admin.ConnectionChanged += OnConnection;
+        await ConnectAsync();
+    }
+
+    private async Task ConnectAsync()
+    {
+        _error = null;
+        var result = await Admin.ConnectAsync();
+        if (result.IsSuccess)
+        {
+            _data = result.Value;
+            _connected = true;
+        }
+        else
+        {
+            _error = result.Error;
+        }
+    }
+
+    private void OnTelemetry(AdminTelemetryDto data) => _ = InvokeAsync(() =>
+    {
+        if (_data is null) return;
+        _data = data;
+        StateHasChanged();
+    });
+
+    private void OnConnection(bool connected) => _ = InvokeAsync(() =>
+    {
+        _connected = connected;
+        StateHasChanged();
+    });
+
+    private static RenderFragment Table(IReadOnlyList<AdminJobDto> jobs) => __builder =>
+    {
+        if (jobs.Count == 0)
+        {
+            <p class="muted">Nothing to show.</p>
+            return;
+        }
+
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Job</th><th>Tool</th><th>Status</th><th>Provider</th><th>Started</th><th>Duration</th></tr></thead>
+                <tbody>
+                    @foreach (var job in jobs)
+                    {
+                        <tr>
+                            <td data-label="Job">@job.ShortId</td>
+                            <td data-label="Tool">@job.Kind</td>
+                            <td data-label="Status">@job.Status</td>
+                            <td data-label="Provider">@(job.Provider?.ToString() ?? "-")</td>
+                            <td data-label="Started">@job.StartedAt.ToLocalTime().ToString("HH:mm:ss")</td>
+                            <td data-label="Duration">@(job.DurationMs is { } ms ? $"{ms:0} ms" : "-")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+
+    public void Dispose()
+    {
+        Admin.TelemetryReceived -= OnTelemetry;
+        Admin.ConnectionChanged -= OnConnection;
+        _ = Admin.DisconnectAsync();
+    }
+}

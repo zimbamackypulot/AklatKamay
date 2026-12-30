@@ -1,0 +1,62 @@
+@page "/login"
+@inject IAccountApi Account
+@inject NavigationManager Navigation
+
+<PageTitle>Log in - AklatKamay</PageTitle>
+
+<form class="panel auth" @onsubmit="SubmitAsync" novalidate>
+    <h1>Log in</h1>
+    <label>Email <input id="email" type="email" autocomplete="username" @bind="_form.Email" @bind:event="oninput" /></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" @bind="_form.Password" @bind:event="oninput" /></label>
+    @if (_needsCode)
+    {
+        <label>Authenticator or recovery code <input id="code" autocomplete="one-time-code" maxlength="32" @bind="_form.Code" @bind:event="oninput" /></label>
+    }
+    @if (_failed)
+    {
+        <CaptchaBox @ref="_captcha" Changed="c => (_form.CaptchaId, _form.CaptchaAnswer) = c" />
+    }
+    <label class="check"><input type="checkbox" @bind="_form.RememberMe" /> Keep me logged in on this device</label>
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+        @if (_error.StartsWith("Confirm your email"))
+        {
+            <p><a id="enter-code" href="confirm-email?email=@Uri.EscapeDataString(_form.Email.Trim())">Enter the code, or get a new one</a></p>
+        }
+    }
+    <button type="submit" class="primary" disabled="@_busy">Log in</button>
+    <p><a href="forgot-password">Forgot your password?</a></p>
+    <p class="muted">New here? <a href="register">Create a free account</a></p>
+</form>
+
+@code {
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? Return { get; set; }
+
+    private readonly LoginRequest _form = new();
+    private string? _error;
+    private bool _busy, _failed, _needsCode;
+    private CaptchaBox? _captcha;
+
+    private async Task SubmitAsync()
+    {
+        _error = Validation.FirstError(_form);
+        if (_error is not null) return;
+
+        _busy = true;
+        var result = await Account.LoginAsync(_form);
+        _busy = false;
+        if (!result.IsSuccess)
+        {
+            _error = result.Error;
+            _needsCode |= _error!.Contains("authenticator") || _error.StartsWith("That code");
+            // Show a picture after a wrong try; a used one must be replaced.
+            if (_captcha is not null) await _captcha.LoadAsync();
+            _failed |= !_error.StartsWith("Enter the code");
+            return;
+        }
+
+        var home = result.Value!.IsAdmin ? "admin" : "app";
+        Navigation.NavigateTo(ReturnUrl.Safe(Return) ?? home, forceLoad: true);
+    }
+}

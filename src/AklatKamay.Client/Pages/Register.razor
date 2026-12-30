@@ -1,0 +1,48 @@
+@page "/register"
+@inject IAccountApi Account
+@inject NavigationManager Navigation
+
+<PageTitle>Sign up - AklatKamay</PageTitle>
+
+<form class="panel auth" @onsubmit="SubmitAsync" novalidate>
+    <h1>Create your account</h1>
+    <label>Name <input id="name" autocomplete="name" maxlength="80" @bind="_form.Name" @bind:event="oninput" /></label>
+    <label>Email <input id="email" type="email" autocomplete="username" @bind="_form.Email" @bind:event="oninput" /></label>
+    <label>Password (8 characters or more) <input id="password" type="password" autocomplete="new-password" @bind="_form.Password" @bind:event="oninput" /></label>
+    <label>Type the password again <input id="confirm" type="password" autocomplete="new-password" @bind="_confirm" @bind:event="oninput" /></label>
+    <div class="honeypot" aria-hidden="true">
+        <label>Leave this empty <input id="website" tabindex="-1" autocomplete="off" @bind="_form.Website" /></label>
+    </div>
+    <CaptchaBox @ref="_captcha" Changed="c => (_form.CaptchaId, _form.CaptchaAnswer) = c" />
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+    <button type="submit" class="primary" disabled="@_busy">Create account</button>
+    <p class="muted">Already have one? <a href="login">Log in</a></p>
+</form>
+
+@code {
+    private readonly RegisterRequest _form = new();
+    private string _confirm = "";
+    private string? _error;
+    private bool _busy;
+    private CaptchaBox? _captcha;
+
+    private async Task SubmitAsync()
+    {
+        _error = Validation.FirstError(_form) ?? (_form.Password == _confirm ? null : "The two passwords don't match.");
+        if (_error is not null) return;
+
+        _busy = true;
+        var result = await Account.RegisterAsync(_form);
+        _busy = false;
+        if (!result.IsSuccess)
+        {
+            _error = result.Error;
+            if (_captcha is not null) await _captcha.LoadAsync();
+        }
+        else if (result.Value!.MustConfirmEmail) Navigation.NavigateTo($"confirm-email?email={Uri.EscapeDataString(_form.Email.Trim())}");
+        else Navigation.NavigateTo("app", forceLoad: true);
+    }
+}

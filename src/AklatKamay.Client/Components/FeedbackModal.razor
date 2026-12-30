@@ -1,0 +1,94 @@
+@inject IFeedbackSender Sender
+
+@if (Open)
+{
+    <div class="modal-backdrop">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="feedback-title" @onkeydown="OnKey">
+            <header>
+                <h2 id="feedback-title">Send feedback</h2>
+                <button type="button" class="link" aria-label="Close" @onclick="CloseAsync">✕</button>
+            </header>
+
+            @if (_sent)
+            {
+                <p class="success" role="status">Thank you. Your message was sent.</p>
+                <button type="button" class="primary" @onclick="CloseAsync">Close</button>
+            }
+            else
+            {
+                <form @onsubmit="SubmitAsync">
+                    <label>Type
+                        <select id="fb-type" @ref="_first" @bind="_form.Type">
+                            <option value="@FeedbackType.Feedback">Feedback</option>
+                            <option value="@FeedbackType.BugReport">Bug report</option>
+                            <option value="@FeedbackType.FeatureRequest">Feature request</option>
+                        </select>
+                    </label>
+                    <label>Name (optional) <input id="fb-name" @bind="_form.Name" maxlength="100" /></label>
+                    <label>Email (optional, for a reply) <input id="fb-email" type="email" @bind="_form.Email" maxlength="200" /></label>
+                    <label>Message
+                        <textarea id="fb-message" rows="5" @bind="_form.Message" maxlength="4000"></textarea>
+                    </label>
+                    <div class="honeypot" aria-hidden="true">
+                        <label>Leave this empty <input id="fb-botcheck" tabindex="-1" autocomplete="off" @bind="_form.BotCheck" /></label>
+                    </div>
+                    <p class="muted">Your message is emailed to the AklatKamay maintainer. Do not paste private document text.</p>
+                    @if (_error is not null)
+                    {
+                        <p class="error" role="alert">@_error</p>
+                    }
+                    <button type="submit" class="primary" disabled="@_busy">@(_busy ? "Sending…" : "Send")</button>
+                </form>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+
+    private ContactFormDto _form = new();
+    private bool _busy, _sent, _focused;
+    private ElementReference _first;
+    private string? _error;
+
+    // Focus inside the dialog makes Escape work and keyboard users start in the right place.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Open) _focused = false;
+        else if (!_focused && !_sent)
+        {
+            _focused = true;
+            await _first.FocusAsync();
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _error = null;
+        var result = await Sender.SendAsync(_form);
+        _busy = false;
+
+        if (result.IsSuccess)
+        {
+            _sent = true;
+            _form = new ContactFormDto();
+        }
+        else
+        {
+            _error = result.Error;
+        }
+    }
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
+
+    private async Task CloseAsync()
+    {
+        _sent = false;
+        _error = null;
+        await OpenChanged.InvokeAsync(false);
+    }
+}

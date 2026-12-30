@@ -1,0 +1,35 @@
+@inject IAccountApi Account
+
+@if (_challenge is not null)
+{
+    <div class="captcha">
+        <img src="@_challenge.Image" alt="Five digits to type" width="200" height="64" />
+        <button type="button" class="link new-picture" @onclick="LoadAsync">New picture</button>
+        <label>Type the digits in the picture <input id="captcha" inputmode="numeric" autocomplete="off" maxlength="5" value="@_answer" @oninput="TypedAsync" /></label>
+    </div>
+}
+
+@code {
+    /// <summary>Reports the picture's id and what was typed.</summary>
+    [Parameter] public EventCallback<(string Id, string Answer)> Changed { get; set; }
+
+    private CaptchaDto? _challenge;
+    private string _answer = "";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    /// <summary>A picture works once, so fetch a new one after every attempt.</summary>
+    public async Task LoadAsync()
+    {
+        _challenge = await Account.CaptchaAsync();
+        _answer = "";
+        await Changed.InvokeAsync((_challenge?.Id ?? "", ""));
+        StateHasChanged();
+    }
+
+    private Task TypedAsync(ChangeEventArgs e)
+    {
+        _answer = (string?)e.Value ?? "";
+        return Changed.InvokeAsync((_challenge?.Id ?? "", _answer));
+    }
+}

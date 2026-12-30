@@ -1,0 +1,55 @@
+<div class="dropzone @(_dragging ? "dragging" : "")"
+     @ondragenter="() => _dragging = true" @ondragleave="() => _dragging = false" @ondrop="() => _dragging = false">
+    <InputFile OnChange="ReadAsync" accept="@Accept" multiple="@Multiple" aria-label="@Label" />
+    <strong>@Label</strong>
+    <span class="for-pointer">Drag and drop here, or click to browse. Up to 50 MB.</span>
+    <span class="for-touch">Tap to choose from your device. Up to 50 MB.</span>
+</div>
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+
+@code {
+    [Parameter] public string Label { get; set; } = "Add files";
+    [Parameter] public string Accept { get; set; } = ".pdf";
+    [Parameter] public bool Multiple { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<UploadFile>> OnFiles { get; set; }
+
+    private bool _dragging;
+    private string? _error;
+
+    private async Task ReadAsync(InputFileChangeEventArgs args)
+    {
+        _dragging = false;
+        _error = null;
+        var allowed = Accept.Split(',', StringSplitOptions.TrimEntries);
+        var selected = args.GetMultipleFiles(int.MaxValue);
+
+        if (selected.Count > Limits.MaxFiles) _error = $"Choose at most {Limits.MaxFiles} files.";
+        else if (!Multiple && selected.Count > 1) _error = "Choose a single file.";
+        else if (selected.Sum(f => f.Size) > Limits.MaxUploadBytes) _error = "The upload limit is 50 MB.";
+        else if (selected.Any(f => !allowed.Contains(Path.GetExtension(f.Name), StringComparer.OrdinalIgnoreCase)))
+            _error = $"Only {Accept} files are accepted here.";
+        if (_error is not null) return;
+
+        var files = new List<UploadFile>(selected.Count);
+        try
+        {
+            foreach (var file in selected)
+            {
+                await using var stream = file.OpenReadStream(Limits.MaxUploadBytes);
+                using var buffer = new MemoryStream();
+                await stream.CopyToAsync(buffer);
+                files.Add(new UploadFile(file.Name, file.ContentType, buffer.ToArray()));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JSException)
+        {
+            _error = "The file could not be read.";
+            return;
+        }
+
+        await OnFiles.InvokeAsync(files);
+    }
+}

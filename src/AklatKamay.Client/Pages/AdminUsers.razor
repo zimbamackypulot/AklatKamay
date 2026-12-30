@@ -1,0 +1,90 @@
+@page "/admin/users"
+@layout AdminLayout
+@attribute [Authorize(Roles = AccountRules.AdminRole)]
+@inject IAccountApi Account
+
+<PageTitle>Users - AklatKamay</PageTitle>
+<div class="page-head">
+    <h1>Users</h1>
+    <p>A disabled person can't log in. Deleting removes the account for good.</p>
+</div>
+
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+
+@if (_users is null)
+{
+    <p class="muted" role="status">Loading…</p>
+}
+else
+{
+    <label class="search">Find by name or email <input id="search" type="search" @bind="_search" @bind:event="oninput" /></label>
+    <p class="muted">Customers: @_users.Count(u => !u.IsAdmin). Disabled: @_users.Count(u => u.IsDisabled).</p>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Name</th><th>Email</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+                @foreach (var user in Shown)
+                {
+                    <tr @key="user.Id">
+                        <td data-label="Name">@user.Name</td>
+                        <td data-label="Email">@user.Email</td>
+                        <td data-label="Joined">@user.CreatedAt.ToLocalTime().ToString("d MMM yyyy")</td>
+                        <td data-label="Status">@(user.IsAdmin ? "Admin" : user.IsDisabled ? "Disabled" : "Active")</td>
+                        <td data-label="Actions">
+                            @if (!user.IsAdmin)
+                            {
+                                <div class="row-actions">
+                                    <button type="button" class="toggle" @onclick="() => ToggleAsync(user)">@(user.IsDisabled ? "Enable" : "Disable")</button>
+                                    @if (_confirming == user.Id)
+                                    {
+                                        <button type="button" class="confirm danger" @onclick="() => DeleteAsync(user)">Yes, delete</button>
+                                        <button type="button" @onclick="() => _confirming = null">Keep</button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="delete" @onclick="() => _confirming = user.Id">Delete</button>
+                                    }
+                                </div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private AdminUserDto[]? _users;
+    private string _search = "";
+    private string? _error, _confirming;
+
+    private IEnumerable<AdminUserDto> Shown => _users!.Where(u =>
+        u.Name.Contains(_search, StringComparison.OrdinalIgnoreCase) || u.Email.Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var result = await Account.UsersAsync();
+        if (result.IsSuccess) _users = result.Value;
+        else { _error = result.Error; _users ??= []; }
+    }
+
+    private async Task ToggleAsync(AdminUserDto user) => await ApplyAsync(await Account.SetDisabledAsync(user.Id, !user.IsDisabled));
+
+    private async Task DeleteAsync(AdminUserDto user)
+    {
+        _confirming = null;
+        await ApplyAsync(await Account.DeleteUserAsync(user.Id));
+    }
+
+    private async Task ApplyAsync(Result<bool> result)
+    {
+        _error = result.Error;
+        if (result.IsSuccess) await LoadAsync();
+    }
+}

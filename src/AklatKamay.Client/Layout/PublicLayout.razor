@@ -1,0 +1,43 @@
+@inherits LayoutComponentBase
+
+<a class="skip" href="#main" @onclick="SkipAsync" @onclick:preventDefault>Skip to content</a>
+<header class="topbar">
+    <a class="brand" href="">
+        <img src="images/logo-mark.png" alt="" width="36" height="36" />
+        <span>Aklat<b>Kamay</b></span>
+    </a>
+    <nav class="site" aria-label="Main">
+        <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
+        <a href="pdf?tool=merge">Merge PDF</a>
+        <a href="pdf?tool=split">Split PDF</a>
+        <a href="writing">Writing</a>
+        <a href="images">Images</a>
+        <a href="#tools">All tools</a>
+    </nav>
+    <div class="top-actions">
+        <button type="button" class="link" @onclick="() => _feedback = true">Feedback</button>
+        <AuthorizeView>
+            <Authorized>
+                <a class="button gold" href="@(context.User.IsInRole(AccountRules.AdminRole) ? "admin" : "app")">Open workspace</a>
+            </Authorized>
+            <NotAuthorized>
+                <a class="button" href="login">Log in</a>
+                <a class="button gold" href="register">Sign up</a>
+            </NotAuthorized>
+        </AuthorizeView>
+    </div>
+</header>
+
+<main id="main" tabindex="-1" @ref="_main">@Body</main>
+
+<footer>Free forever. No watermarks.</footer>
+
+<FeedbackModal @bind-Open="_feedback" />
+
+@code {
+    private bool _feedback;
+    private ElementReference _main;
+
+    // With <base href="/">, a plain "#main" link would navigate home, so focus is moved in code.
+    private async Task SkipAsync() => await _main.FocusAsync();
+}

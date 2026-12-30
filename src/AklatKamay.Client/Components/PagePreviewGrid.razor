@@ -1,0 +1,39 @@
+<div class="page-toolbar">
+    <span>@Selected.Count of @PageCount pages selected</span>
+    <button type="button" class="link" @onclick="() => Change(Enumerable.Range(1, PageCount))">Select all</button>
+    <button type="button" class="link" @onclick="() => Change([])">Clear</button>
+</div>
+<div class="pages">
+    @for (var i = 1; i <= PageCount; i++)
+    {
+        var number = i;
+        var selected = Selected.Contains(number);
+        <button type="button" @key="number" class="page @(selected ? "selected" : "")" aria-pressed="@(selected ? "true" : "false")"
+                @onclick="() => Toggle(number)">
+            <span class="thumb">
+                @if (number <= Images.Length)
+                {
+                    <img src="@Images[number - 1]" alt="" style="@(selected && Rotation != 0 ? $"transform:rotate({Rotation}deg)" : null)" />
+                }
+            </span>
+            <span>Page @number</span>
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public int PageCount { get; set; }
+    [Parameter] public string[] Images { get; set; } = [];
+    [Parameter] public IReadOnlySet<int> Selected { get; set; } = new HashSet<int>();
+    [Parameter] public int Rotation { get; set; }
+    [Parameter] public EventCallback<IReadOnlySet<int>> SelectedChanged { get; set; }
+
+    private Task Toggle(int number)
+    {
+        var next = Selected.ToHashSet();
+        if (!next.Remove(number)) next.Add(number);
+        return SelectedChanged.InvokeAsync(next);
+    }
+
+    private Task Change(IEnumerable<int> pages) => SelectedChanged.InvokeAsync(pages.ToHashSet());
+}
