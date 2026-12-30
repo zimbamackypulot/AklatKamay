@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using AklatKamay.Api.Infrastructure;
 using AklatKamay.Shared.Contracts;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace AklatKamay.Api.Services;
@@ -14,40 +13,34 @@ namespace AklatKamay.Api.Services;
 /// A picture of five digits, drawn as jittered strokes and sent as plain pixels, so there is nothing to parse.
 /// It stops ordinary form-filling bots, not someone who builds a reader for it.
 /// </summary>
-public sealed class CaptchaService(IOptions<AppOptions> options) : IDisposable
+public sealed class CaptchaService(IOptions<AppOptions> options, StateStore state)
 {
-    private readonly MemoryCache _answers = new(new MemoryCacheOptions { SizeLimit = 20_000 });
-    private readonly MemoryCache _failures = new(new MemoryCacheOptions { SizeLimit = 20_000 });
-
     public bool Enabled => options.Value.Captcha;
 
-    public (CaptchaDto Challenge, string Code) Create()
+    public async Task<(CaptchaDto Challenge, string Code)> CreateAsync()
     {
         var code = RandomNumberGenerator.GetInt32(0, 100_000).ToString("D5", CultureInfo.InvariantCulture);
         var id = Guid.NewGuid().ToString("N");
-        _answers.Set(id, code, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(3) });
+        await state.SetAsync("picture:" + id, code, TimeSpan.FromMinutes(3));
         return (new CaptchaDto(id, "data:image/png;base64," + Convert.ToBase64String(Draw(code))), code);
     }
 
     /// <summary>Each picture can be answered once, right or wrong.</summary>
-    public bool Solve(string id, string answer)
+    public async Task<bool> SolveAsync(string id, string answer)
     {
         if (!Enabled) return true;
-        if (!_answers.TryGetValue(id, out string? code)) return false;
-        _answers.Remove(id);
-        return string.Equals(code, answer.Trim(), StringComparison.Ordinal);
+        var code = await state.TakeAsync("picture:" + id);
+        return code is not null && string.Equals(code, answer.Trim(), StringComparison.Ordinal);
     }
 
     /// <summary>Login asks for a picture only after two wrong tries from the same address.</summary>
-    public bool Suspicious(string client) => Enabled && _failures.TryGetValue(client, out int count) && count >= 2;
+    public async Task<bool> SuspiciousAsync(string client) =>
+        Enabled && await state.GetAsync("wrong:" + client) is not null && await state.GetAsync("wrongtwice:" + client) is not null;
 
-    public void Failed(string client) => _failures.Set(client, _failures.TryGetValue(client, out int count) ? count + 1 : 1,
-        new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15) });
-
-    public void Dispose()
+    public async Task FailedAsync(string client)
     {
-        _answers.Dispose();
-        _failures.Dispose();
+        if (await state.IncrementAsync("wrong:" + client, TimeSpan.FromMinutes(15)) >= 2)
+            await state.SetAsync("wrongtwice:" + client, "1", TimeSpan.FromMinutes(15));
     }
 
     // Seven-segment strokes: top, top right, bottom right, bottom, bottom left, top left, middle.

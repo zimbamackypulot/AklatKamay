@@ -1,4 +1,4 @@
-using System.IO.Compression;
+using AklatKamay.Shared.Pdf;
 using AklatKamay.Api.Infrastructure;
 using AklatKamay.Api.Services;
 using AklatKamay.Shared.Common;
@@ -24,7 +24,7 @@ public static class PdfEndpoints
                 var parts = pdf.Split(Single(files), form["pages"], bool.TryParse(form["combine"], out var combine) && combine);
                 return parts.Count == 1
                     ? new PdfOutput(parts[0], "aklatkamay-split.pdf")
-                    : new PdfOutput(Zip(parts), "aklatkamay-split.zip", "application/zip");
+                    : new PdfOutput(PdfZip.Create(parts), "aklatkamay-split.zip", "application/zip");
             }));
 
         group.MapPost(ApiRoutes.PdfRotate, (HttpRequest request, IPdfService pdf, JobTracker tracker, TempFileStore store) =>
@@ -149,19 +149,4 @@ public static class PdfEndpoints
 
     private static byte[] Single(IReadOnlyList<byte[]> files) =>
         files.Count == 1 ? files[0] : throw new PdfOperationException("Upload exactly one PDF for this tool.");
-
-    private static byte[] Zip(IReadOnlyList<byte[]> parts)
-    {
-        using var buffer = new MemoryStream();
-        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            for (var i = 0; i < parts.Count; i++)
-            {
-                using var entry = archive.CreateEntry($"part-{i + 1:D3}.pdf").Open();
-                entry.Write(parts[i]);
-            }
-        }
-
-        return buffer.ToArray();
-    }
 }

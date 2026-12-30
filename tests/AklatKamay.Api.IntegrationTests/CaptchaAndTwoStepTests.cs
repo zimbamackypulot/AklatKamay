@@ -29,7 +29,7 @@ public sealed class CaptchaAndTwoStepTests
     {
         using var factory = new Checked();
         var client = factory.CreateClient();
-        var (challenge, code) = factory.Service.Create();
+        var (challenge, code) = await factory.Service.CreateAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, (await Post(client, ApiRoutes.Register, Person())).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Post(client, ApiRoutes.Register, Person(challenge.Id, code))).StatusCode);

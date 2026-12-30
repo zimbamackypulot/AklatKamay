@@ -26,8 +26,8 @@ public static class AccountEndpoints
         open.MapPost(ApiRoutes.ForgotPassword, ForgotAsync);
         open.MapPost(ApiRoutes.ResetPassword, ResetAsync);
 
-        app.MapGet(ApiRoutes.Captcha, (CaptchaService captcha) =>
-            ApiResults.Ok<CaptchaDto?>(captcha.Enabled ? captcha.Create().Challenge : null));
+        app.MapGet(ApiRoutes.Captcha, async (CaptchaService captcha) =>
+            ApiResults.Ok<CaptchaDto?>(captcha.Enabled ? (await captcha.CreateAsync()).Challenge : null));
 
         app.MapGet(ApiRoutes.Me, async (ClaimsPrincipal principal, UserManager<AppUser> users) =>
         {
@@ -63,7 +63,7 @@ public static class AccountEndpoints
         IAccountEmail email, EmailCodes codes, CaptchaService captcha, TimeProvider time, CancellationToken ct)
     {
         if (Validation.FirstError(body) is { } error) return ApiResults.Fail<RegisterResultDto>(error);
-        if (!captcha.Solve(body.CaptchaId, body.CaptchaAnswer)) return ApiResults.Fail<RegisterResultDto>(BadCaptcha);
+        if (!await captcha.SolveAsync(body.CaptchaId, body.CaptchaAnswer)) return ApiResults.Fail<RegisterResultDto>(BadCaptcha);
         if (body.Website.Length > 0) return ApiResults.Fail<RegisterResultDto>("That account could not be created.");
         var address = body.Email.Trim();
         // The admin address is reserved even before the admin account exists.
@@ -87,19 +87,19 @@ public static class AccountEndpoints
 
     private static async Task SendConfirmationAsync(AppUser user, IAccountEmail email, EmailCodes codes, CancellationToken ct)
     {
-        if (codes.Issue(EmailCodes.Confirm, user.Email!) is { } code) await email.SendConfirmationAsync(user.Email!, code, ct);
+        if (await codes.IssueAsync(EmailCodes.Confirm, user.Email!) is { } code) await email.SendConfirmationAsync(user.Email!, code, ct);
     }
 
     private static async Task<IResult> ConfirmAsync(ConfirmEmailRequest body, UserManager<AppUser> users, EmailCodes codes)
     {
         if (Validation.FirstError(body) is { } error) return ApiResults.Fail<bool>(error);
-        if (!codes.Check(EmailCodes.Confirm, body.Email, body.Code)) return ApiResults.Fail<bool>(BadCode);
+        if (!await codes.CheckAsync(EmailCodes.Confirm, body.Email, body.Code)) return ApiResults.Fail<bool>(BadCode);
         var user = await users.FindByEmailAsync(body.Email.Trim());
         if (user is null) return ApiResults.Fail<bool>(BadCode);
 
         user.EmailConfirmed = true;
         await users.UpdateAsync(user);
-        codes.Use(EmailCodes.Confirm, body.Email);
+        await codes.UseAsync(EmailCodes.Confirm, body.Email);
         return ApiResults.Ok(true);
     }
 
@@ -119,13 +119,13 @@ public static class AccountEndpoints
     {
         if (Validation.FirstError(body) is { } error) return ApiResults.Fail<UserDto>(error);
         var client = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (captcha.Suspicious(client) && !captcha.Solve(body.CaptchaId, body.CaptchaAnswer))
+        if (await captcha.SuspiciousAsync(client) && !await captcha.SolveAsync(body.CaptchaId, body.CaptchaAnswer))
             return ApiResults.Fail<UserDto>(BadCaptcha);
 
         var user = await users.FindByEmailAsync(body.Email.Trim());
         if (user is null)
         {
-            captcha.Failed(client);
+            await captcha.FailedAsync(client);
             return ApiResults.Fail<UserDto>(BadLogin);
         }
 
@@ -134,7 +134,7 @@ public static class AccountEndpoints
             return ApiResults.Fail<UserDto>("Too many wrong passwords. Wait 5 minutes and try again.", ErrorKind.RateLimited);
         if (!checkedPassword.Succeeded)
         {
-            captcha.Failed(client);
+            await captcha.FailedAsync(client);
             return ApiResults.Fail<UserDto>(BadLogin);
         }
         // Said only after the password matched, so strangers learn nothing.
@@ -154,7 +154,7 @@ public static class AccountEndpoints
             {
                 // Wrong codes count towards the lockout, like wrong passwords.
                 await users.AccessFailedAsync(user);
-                captcha.Failed(client);
+                await captcha.FailedAsync(client);
                 return ApiResults.Fail<UserDto>("That code is wrong or has expired.");
             }
 
@@ -170,10 +170,10 @@ public static class AccountEndpoints
         CaptchaService captcha, CancellationToken ct)
     {
         if (Validation.FirstError(body) is { } error) return ApiResults.Fail<ForgotPasswordDto>(error);
-        if (!captcha.Solve(body.CaptchaId, body.CaptchaAnswer)) return ApiResults.Fail<ForgotPasswordDto>(BadCaptcha);
+        if (!await captcha.SolveAsync(body.CaptchaId, body.CaptchaAnswer)) return ApiResults.Fail<ForgotPasswordDto>(BadCaptcha);
         // Customers and admins alike: the code only ever goes to the address on the account.
         var user = await users.FindByEmailAsync(body.Email.Trim());
-        if (user is { IsDisabled: false } && codes.Issue(EmailCodes.Reset, user.Email!) is { } code)
+        if (user is { IsDisabled: false } && await codes.IssueAsync(EmailCodes.Reset, user.Email!) is { } code)
             await email.SendPasswordResetAsync(user.Email!, code, ct);
 
         return ApiResults.Ok(new ForgotPasswordDto(email.IsConfigured));
@@ -182,14 +182,14 @@ public static class AccountEndpoints
     private static async Task<IResult> ResetAsync(ResetPasswordRequest body, UserManager<AppUser> users, EmailCodes codes)
     {
         if (Validation.FirstError(body) is { } error) return ApiResults.Fail<bool>(error);
-        if (!codes.Check(EmailCodes.Reset, body.Email, body.Code)) return ApiResults.Fail<bool>(BadCode);
+        if (!await codes.CheckAsync(EmailCodes.Reset, body.Email, body.Code)) return ApiResults.Fail<bool>(BadCode);
         var user = await users.FindByEmailAsync(body.Email.Trim());
         if (user is null) return ApiResults.Fail<bool>(BadCode);
 
         var reset = await users.ResetPasswordAsync(user, await users.GeneratePasswordResetTokenAsync(user), body.Password);
         // A refused password keeps the code, so the person can try a better one.
         if (!reset.Succeeded) return ApiResults.Fail<bool>(reset.Errors.First().Description);
-        codes.Use(EmailCodes.Reset, body.Email);
+        await codes.UseAsync(EmailCodes.Reset, body.Email);
 
         user.EmailConfirmed = true;
         await users.UpdateAsync(user);

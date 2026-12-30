@@ -26,14 +26,26 @@ public interface IAklatApi
     string AbsoluteUrl(string relative);
 }
 
-public sealed class AklatApi(HttpClient http, ClientSettings settings) : IAklatApi
+public sealed class AklatApi(HttpClient http, ClientSettings settings, IBrowser browser) : IAklatApi
 {
-    public Task<Result<DownloadTicketDto>> ProcessPdfAsync(
-        string route, IReadOnlyList<UploadFile> files, IReadOnlyDictionary<string, string> fields, Guid jobId) =>
-        SendAsync<DownloadTicketDto>(route, Multipart(files, fields), jobId);
+    public async Task<Result<DownloadTicketDto>> ProcessPdfAsync(
+        string route, IReadOnlyList<UploadFile> files, IReadOnlyDictionary<string, string> fields, Guid jobId)
+    {
+        await Task.Delay(30); // lets the page show "working" before the browser gets busy
+        var result = LocalPdf.Run(route, [.. files.Select(f => f.Content)], fields);
+        if (!result.IsSuccess) return Result<DownloadTicketDto>.Fail(result.Error!);
 
-    public Task<Result<ExtractedTextDto>> ExtractTextAsync(UploadFile file, Guid jobId) =>
-        SendAsync<ExtractedTextDto>(ApiRoutes.PdfExtractText, Multipart([file], new Dictionary<string, string>()), jobId);
+        var output = result.Value!;
+        await browser.SaveFileAsync(output.FileName, output.ContentType, output.Content);
+        // No link: the file is already saved.
+        return Result<DownloadTicketDto>.Ok(new(jobId, "", output.FileName, output.Content.Length, files.Sum(f => (long)f.Content.Length)));
+    }
+
+    public async Task<Result<ExtractedTextDto>> ExtractTextAsync(UploadFile file, Guid jobId)
+    {
+        await Task.Delay(30);
+        return LocalPdf.ExtractText(file.Content);
+    }
 
     public Task<Result<TextResultDto>> ParaphraseAsync(ParaphraseRequest request, Guid jobId, string? geminiKey) =>
         SendAsync<TextResultDto>(ApiRoutes.Paraphrase, Json(request), jobId, geminiKey);

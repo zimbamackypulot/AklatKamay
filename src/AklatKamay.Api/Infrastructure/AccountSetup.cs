@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Npgsql;
 using AklatKamay.Api.Data;
 using AklatKamay.Api.Services;
 using AklatKamay.Shared.Common;
@@ -20,16 +23,35 @@ public static class AccountSetup
         services.Configure<EmailOptions>(config.GetSection("Email"));
         services.Configure<AppOptions>(config.GetSection("App"));
         services.AddSingleton<IAccountEmail, SmtpAccountEmail>();
+        services.AddSingleton<StateStore>();
         services.AddSingleton<CaptchaService>();
         services.AddSingleton<EmailCodes>();
 
+        // DATABASE_URL (Postgres) is used when hosted; otherwise a SQLite file on this computer.
+        var postgres = config["DATABASE_URL"];
+        if (string.IsNullOrWhiteSpace(postgres) && config.GetValue<bool>("App:RequireDatabaseUrl"))
+            throw new InvalidOperationException("Set DATABASE_URL. A file database would be erased whenever this server restarts.");
+
         services.AddDbContext<AppDb>((sp, db) =>
         {
+            if (!string.IsNullOrWhiteSpace(postgres))
+            {
+                db.UseNpgsql(PostgresConnection(postgres));
+                return;
+            }
+
             var path = sp.GetRequiredService<IOptions<AppOptions>>().Value.DatabasePath;
             path = Path.GetFullPath(path, builder.Environment.ContentRootPath);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             db.UseSqlite($"Data Source={path};Pooling=False");
         });
+
+        if (!string.IsNullOrWhiteSpace(postgres))
+        {
+            services.AddDataProtection().SetApplicationName("AklatKamay");
+            services.AddSingleton<IConfigureOptions<KeyManagementOptions>>(sp => new ConfigureOptions<KeyManagementOptions>(
+                o => o.XmlRepository = new DatabaseKeys(sp.GetRequiredService<IServiceScopeFactory>())));
+        }
 
         services.AddIdentityCore<AppUser>(o =>
             {
@@ -70,6 +92,24 @@ public static class AccountSetup
             .AddPolicy(AdminPolicy, p => p.RequireRole(AccountRules.AdminRole));
     }
 
+    /// <summary>Turns postgres://user:password@host/name into the form the driver reads.</summary>
+    public static string PostgresConnection(string url)
+    {
+        if (!url.StartsWith("postgres", StringComparison.OrdinalIgnoreCase)) return url;
+
+        var uri = new Uri(url);
+        var login = uri.UserInfo.Split(':', 2);
+        return new NpgsqlConnectionStringBuilder
+        {
+            Host = uri.Host,
+            Port = uri.Port > 0 ? uri.Port : 5432,
+            Database = uri.AbsolutePath.TrimStart('/'),
+            Username = Uri.UnescapeDataString(login[0]),
+            Password = login.Length > 1 ? Uri.UnescapeDataString(login[1]) : "",
+            SslMode = uri.Query.Contains("sslmode=disable") ? SslMode.Disable : SslMode.Require
+        }.ConnectionString;
+    }
+
     /// <summary>Rejects API writes that did not come from this app's own pages.</summary>
     public static void UseClientHeaderCheck(this WebApplication app) => app.Use(async (context, next) =>
     {
@@ -91,7 +131,9 @@ public static class AccountSetup
     {
         await using var scope = app.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        await services.GetRequiredService<AppDb>().Database.EnsureCreatedAsync();
+        var database = services.GetRequiredService<AppDb>().Database;
+        await database.EnsureCreatedAsync();
+        await database.ExecuteSqlRawAsync(StateStore.Schema);
 
         var roles = services.GetRequiredService<RoleManager<IdentityRole>>();
         if (!await roles.RoleExistsAsync(AccountRules.AdminRole)) await roles.CreateAsync(new(AccountRules.AdminRole));

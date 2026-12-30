@@ -9,7 +9,7 @@
 <PageTitle>PDF Studio - AklatKamay</PageTitle>
 <header class="page-head">
     <h1>PDF Studio</h1>
-    <p>Files are processed on the server, deleted right after you download them, and never kept longer than 10 minutes.</p>
+    <p>Your files are processed on this device. They are never uploaded.</p>
 </header>
 
 <div class="tabs" role="tablist" aria-label="PDF tools">
@@ -241,7 +241,7 @@
     // Each link works once, so the SignalR message and the HTTP response must not both use it.
     private async Task DownloadOnceAsync(string url, string fileName)
     {
-        if (_downloaded == url) return;
+        if (url.Length == 0 || _downloaded == url) return;
         _downloaded = url;
         await Browser.DownloadAsync(Api.AbsoluteUrl(url), fileName);
     }

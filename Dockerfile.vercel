@@ -1,0 +1,11 @@
+# Builds the app for Vercel. Settings (DATABASE_URL, admin, Gemini, email) come from the project's environment variables.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /source
+COPY src/ src/
+RUN dotnet publish src/AklatKamay.Api -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY --from=build /app .
+ENV App__TrustProxy=true App__RequireDatabaseUrl=true
+ENTRYPOINT ["sh", "-c", "exec dotnet AklatKamay.Api.dll --urls http://0.0.0.0:${PORT:-80}"]

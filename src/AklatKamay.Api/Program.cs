@@ -6,6 +6,8 @@ using AklatKamay.Api.Hubs;
 using AklatKamay.Api.Infrastructure;
 using AklatKamay.Api.Services;
 using AklatKamay.Shared.Common;
+using AklatKamay.Shared.Pdf;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
@@ -86,47 +88,14 @@ builder.Services.AddRateLimiter(o =>
         PermitLimit = context.RequestServices.GetRequiredService<IOptions<AppOptions>>().Value.AuthRequestsPerMinute,
         Window = TimeSpan.FromMinutes(1)
     }));
-    // Checked on top of the per-endpoint limits above.
+    // Picture requests write to the database, so they are limited too.
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-    {
-        var settings = context.RequestServices.GetRequiredService<IOptions<AppOptions>>().Value;
-        var path = context.Request.Path;
-        if (path.Equals(ApiRoutes.Register, StringComparison.OrdinalIgnoreCase))
-        {
-            return RateLimitPartition.GetFixedWindowLimiter("signup:" + Client(context), _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = settings.SignUpsPerHour, Window = TimeSpan.FromHours(1)
-            });
-        }
-
-        if (path.Equals(ApiRoutes.Captcha, StringComparison.OrdinalIgnoreCase))
-        {
-            return RateLimitPartition.GetFixedWindowLimiter("captcha:" + Client(context), _ => new FixedWindowRateLimiterOptions
+        context.Request.Path.Equals(ApiRoutes.Captcha, StringComparison.OrdinalIgnoreCase)
+            ? RateLimitPartition.GetFixedWindowLimiter("captcha:" + Client(context), _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 30, Window = TimeSpan.FromMinutes(1)
-            });
-        }
-
-        // Stops the resend button being used to flood someone's inbox.
-        if (path.Equals(ApiRoutes.ResendConfirmation, StringComparison.OrdinalIgnoreCase))
-        {
-            return RateLimitPartition.GetFixedWindowLimiter("resend:" + Client(context), _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 3, Window = TimeSpan.FromHours(1)
-            });
-        }
-
-        if (HttpMethods.IsPost(context.Request.Method) && path.StartsWithSegments("/api/text"))
-        {
-            var who = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? Client(context);
-            return RateLimitPartition.GetFixedWindowLimiter("ai:" + who, _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = settings.AiRequestsPerDay, Window = TimeSpan.FromDays(1)
-            });
-        }
-
-        return RateLimitPartition.GetNoLimiter("other");
-    });
+            })
+            : RateLimitPartition.GetNoLimiter("other"));
     o.OnRejected = async (context, ct) =>
     {
         await context.HttpContext.RequestServices.GetRequiredService<AdminAlerts>().ClientRateLimitedAsync();
@@ -141,6 +110,15 @@ await app.InitialiseAccountsAsync();
 
 if (app.Environment.IsDevelopment()) app.UseWebAssemblyDebugging();
 
+// Behind a host's proxy, the visitor's address and https arrive in headers.
+if (config.GetValue<bool>("App:TrustProxy"))
+{
+    var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
+    forwarded.KnownIPNetworks.Clear();
+    forwarded.KnownProxies.Clear();
+    app.UseForwardedHeaders(forwarded);
+}
+
 app.UseSecurityHeaders();
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 
@@ -148,6 +126,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.UseSharedLimits();
 app.UseClientHeaderCheck();
 app.UseMiddleware<TempFileCleanupMiddleware>();
 

@@ -5,7 +5,7 @@ using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 
-namespace AklatKamay.Api.Services;
+namespace AklatKamay.Shared.Pdf;
 
 /// <summary>A problem the user can fix. The message is safe to show and contains no document content.</summary>
 public sealed class PdfOperationException(string message) : Exception(message);

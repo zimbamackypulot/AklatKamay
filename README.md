@@ -97,7 +97,7 @@ Codes go only to the email on the account (customer or admin). Each lasts 10 min
 
 - The database holds accounts only: name, email, password hash and join date.
 - Uploads are held in memory. Only results are written to a temp folder.
-- A result can be downloaded once, and is deleted after the transfer. Undownloaded files expire after 10 minutes.
+- PDF tools run in the browser; documents are not uploaded. (The server's PDF endpoints remain, with one-time downloads that expire after 10 minutes.)
 - Page previews are rendered in the browser (bundled pdf.js).
 - The image tools (resize, compress, convert, crop) run entirely in the browser; pictures are never uploaded, and saved
   copies drop camera details such as GPS position (except when Compress cannot shrink a file and returns the original).
@@ -151,3 +151,25 @@ so add EF Core migrations before changing the model on a database you want to ke
 
 PDFsharp is pinned to 6.2.4 (MIT). **Do not upgrade to 6.5+** without accepting AGPL-3.0 or buying a license.
 PdfPig and pdf.js are Apache-2.0. The Open XML SDK (MIT) is used only by the tests. The bundled Literata and Figtree fonts are under the SIL Open Font License.
+
+## Deploying to Vercel
+
+Vercel builds `Dockerfile.vercel` (container support is in beta). Files on its servers are not kept, so accounts need a Postgres database.
+
+1. Create a Postgres database, for example Neon from the Vercel Marketplace.
+2. Import the GitHub repository as a Vercel project.
+3. Add these environment variables, then deploy:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | the `postgres://` connection string (required) |
+| `Admin__Email`, `Admin__Password` | a new, strong password |
+| `GEMINI_API_KEY` | a new key |
+| `Providers__Gemini__Model` | `gemini-flash-lite-latest` |
+| `Email__Host`, `Email__User`, `Email__From`, `Email__Password` | needed for sign-up and password codes |
+
+Differences when hosted:
+- PDF tools run in the visitor's browser, so they do not appear in the admin's job figures.
+- The live monitor and job figures are per server copy and reset on restart. WebSockets on Vercel containers are unconfirmed.
+- Whether Vercel allows Gmail's mail port (587) is unconfirmed; an email service with an HTTP API would be the fallback.
+- `Email:TestMode` does nothing outside development.
