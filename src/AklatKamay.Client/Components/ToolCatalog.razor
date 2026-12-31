@@ -53,8 +53,11 @@
     private string _search = "";
     private string? _studio;
 
+    // Organising and converting are PDF work, so they stay under that filter.
+    private static string Family(Tool tool) => tool.Studio is "organize" or "convert" ? "pdf" : tool.Studio;
+
     private Tool[] Shown => ToolList.All
-        .Where(t => _studio is null || t.Studio == _studio)
+        .Where(t => _studio is null || Family(t) == _studio)
         .Where(t => $"{t.Name} {t.Help} {t.Group} {t.Studio}".Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase))
         .ToArray();
 }

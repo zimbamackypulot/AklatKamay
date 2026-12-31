@@ -95,6 +95,13 @@ public sealed class FakeBrowser : IBrowser
     public Task SaveFileAsync(string fileName, string contentType, byte[] content) { Saved.Add((fileName, content)); return Task.CompletedTask; }
     public Task<PdfPreview?> PreviewPdfAsync(byte[] pdf) => Task.FromResult<PdfPreview?>(new(3, []));
     public Task<bool> CopyAsync(string text) => Task.FromResult(true);
+    public RenderedPage[]? Pages { get; set; } = [new([1, 2, 3], 100, 140), new([4, 5, 6], 100, 140)];
+    public Task<RenderedPage[]?> RenderPdfAsync(byte[] pdf, string type, int maxPages) => Task.FromResult(Pages);
+    public int Prints { get; private set; }
+    public Task PrintAsync() { Prints++; return Task.CompletedTask; }
+    public Dictionary<string, string> Drafts { get; } = [];
+    public Task SaveDraftAsync(string key, string value) { Drafts[key] = value; return Task.CompletedTask; }
+    public Task<string?> LoadDraftAsync(string key) => Task.FromResult(Drafts.GetValueOrDefault(key));
     public List<ImageEdit> Edits { get; } = [];
     public int OutputSize { get; set; } = 3;
     public Task<ImageInfo?> ReadImageAsync(byte[] content, string type) => Task.FromResult<ImageInfo?>(new(400, 200, "data:,"));

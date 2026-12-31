@@ -1,0 +1,164 @@
+@page "/convert"
+@layout CustomerLayout
+@attribute [Authorize]
+@using AklatKamay.Shared.Office
+@using AklatKamay.Shared.Pdf
+@inject IBrowser Browser
+
+<PageTitle>Convert files - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>Convert files</h1>
+    <p>Files are converted in this browser and are never uploaded.</p>
+</header>
+
+<div class="tabs" role="tablist" aria-label="Conversions">
+    @foreach (var option in Options)
+    {
+        <button type="button" role="tab" id="@($"tool-{option.Key}")" aria-selected="@(option == _option ? "true" : "false")" class="@(option == _option ? "active" : "")"
+                disabled="@_busy" @onclick="() => Select(option)">@ToolList.Get(option.Key).Name</button>
+    }
+</div>
+
+<div class="panel">
+    <p class="help">@ToolList.Get(_option.Key).Help</p>
+    <p class="muted">@_option.Note</p>
+    <DropZone @key="_option.Key" Label="@_option.DropLabel" Accept="@_option.Accept" OnFiles="AddAsync" />
+
+    @if (_busy)
+    {
+        <p role="status">Working. Large files take a moment.</p>
+    }
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+    @if (_done is not null)
+    {
+        <p class="success" role="status">@_done</p>
+    }
+    @if (_document is not null)
+    {
+        <button type="button" id="run" class="primary" @onclick="() => Browser.PrintAsync()">Save as PDF</button>
+        <p class="muted">The print window opens. Choose <strong>Save as PDF</strong> as the printer.</p>
+    }
+</div>
+
+@if (_document is not null)
+{
+    <div class="print-area @(_option.Key == "ppttopdf" ? "slides" : "")">
+        <DocumentView Blocks="_document" />
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "tool")] public string? Requested { get; set; }
+
+    private const int MaxPages = 100;
+
+    private sealed record Option(string Key, string Accept, string DropLabel, string Note);
+
+    private static readonly Option[] Options =
+    [
+        new("pdftoimages", ".pdf", "Add a PDF", "You get one JPG for each page, up to 100 pages."),
+        new("pdftoword", ".pdf", "Add a PDF", "Keeps the text so you can edit it. Pictures and exact layout are not kept, and scanned pages cannot be read."),
+        new("pdftoexcel", ".pdf", "Add a PDF", "Puts the text into columns, one sheet per page. Check the columns, especially for complex tables."),
+        new("pdftoppt", ".pdf", "Add a PDF", "Each page becomes one slide picture, up to 100 pages. The text on the slides cannot be edited."),
+        new("wordtopdf", ".docx", "Add a Word file (.docx)", "Keeps text, tables and pictures. Fonts and exact layout can differ from Word."),
+        new("exceltopdf", ".xlsx", "Add an Excel file (.xlsx)", "Keeps cell values. Charts, colours and formulas are not drawn."),
+        new("ppttopdf", ".pptx", "Add a PowerPoint file (.pptx)", "Keeps the text, tables and pictures of each slide, not the slide design.")
+    ];
+
+    private Option _option = Options[0];
+    private string? _requested;
+    private IReadOnlyList<Block>? _document;
+    private string? _error, _done;
+    private bool _busy;
+
+    protected override void OnParametersSet()
+    {
+        if (Requested == _requested) return;
+        _requested = Requested;
+        Select(Options.FirstOrDefault(o => o.Key == Requested) ?? Options[0]);
+    }
+
+    private void Select(Option option)
+    {
+        _option = option;
+        _document = null;
+        _error = _done = null;
+    }
+
+    private async Task AddAsync(IReadOnlyList<UploadFile> files)
+    {
+        _document = null;
+        _error = _done = null;
+        _busy = true;
+        StateHasChanged();
+        await Task.Delay(1); // let the "Working" line appear before the browser gets busy
+
+        var content = files[0].Content;
+        var name = Path.GetFileNameWithoutExtension(files[0].Name);
+        try
+        {
+            switch (_option.Key)
+            {
+                case "pdftoimages":
+                    var pages = await RenderAsync(content);
+                    if (pages is null) break;
+                    if (pages.Length == 1)
+                        await SaveAsync($"{name}.jpg", "image/jpeg", pages[0].Content);
+                    else
+                        await SaveAsync($"{name}-pages.zip", "application/zip",
+                            PdfZip.Create(pages.Select((p, i) => ($"{name}-page-{i + 1}.jpg", p.Content)).ToList()));
+                    break;
+                case "pdftoword":
+                    await SaveAsync($"{name}.docx", DocxWriter.ContentType, DocxWriter.Create(PdfLayout.ToDocument(content)));
+                    break;
+                case "pdftoexcel":
+                    await SaveAsync($"{name}.xlsx", XlsxWriter.ContentType, XlsxWriter.Create(PdfLayout.ToSheets(content)));
+                    break;
+                case "pdftoppt":
+                    var images = await RenderAsync(content);
+                    if (images is null) break;
+                    await SaveAsync($"{name}.pptx", PptxWriter.ContentType,
+                        PptxWriter.Create(images.Select(p => new Slide("", [], new SlidePicture(p.Content, p.Width, p.Height))).ToList()));
+                    break;
+                case "wordtopdf":
+                    _document = OfficeReader.ReadDocx(content);
+                    break;
+                case "exceltopdf":
+                    _document = OfficeReader.ReadXlsx(content);
+                    break;
+                case "ppttopdf":
+                    _document = OfficeReader.ReadPptx(content);
+                    break;
+            }
+            if (_document is { Count: 0 })
+            {
+                _document = null;
+                _error = "There is nothing to convert in that file.";
+            }
+        }
+        catch (Exception ex) when (ex is OfficeException or PdfOperationException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task<RenderedPage[]?> RenderAsync(byte[] pdf)
+    {
+        var pages = await Browser.RenderPdfAsync(pdf, "image/jpeg", MaxPages);
+        if (pages is null) _error = $"That PDF could not be opened, or it has more than {MaxPages} pages.";
+        return pages;
+    }
+
+    private async Task SaveAsync(string fileName, string type, byte[] content)
+    {
+        await Browser.SaveFileAsync(fileName, type, content);
+        _done = $"{fileName} is downloading.";
+    }
+}

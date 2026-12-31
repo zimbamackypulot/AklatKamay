@@ -128,6 +128,24 @@ public sealed class PdfService : IPdfService
         return Save(output);
     }
 
+    /// <summary>Builds a new PDF from the listed pages, in that order, each turned by the extra degrees.</summary>
+    public byte[] Arrange(byte[] pdf, IReadOnlyList<(int Page, int Turn)> pages)
+    {
+        if (pages.Count == 0) throw new PdfOperationException("Keep at least one page.");
+        if (pages.Count > Limits.MaxPages) throw new PdfOperationException("Too many pages.");
+
+        using var input = Open(pdf, PdfDocumentOpenMode.Import);
+        using var output = new PdfDocument();
+        foreach (var (number, turn) in pages)
+        {
+            if (number < 1 || number > input.PageCount) throw new PdfOperationException("That page does not exist.");
+            var page = output.AddPage(input.Pages[number - 1]);
+            page.Rotate = ((input.Pages[number - 1].Rotate + turn) % 360 + 360) % 360;
+        }
+
+        return Save(output);
+    }
+
     public ExtractedTextDto ExtractText(byte[] pdf, int maxChars)
     {
         try

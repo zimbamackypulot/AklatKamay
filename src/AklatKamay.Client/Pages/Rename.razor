@@ -1,0 +1,77 @@
+@page "/rename"
+@layout CustomerLayout
+@attribute [Authorize]
+@using AklatKamay.Shared.Pdf
+@inject IBrowser Browser
+
+<PageTitle>Batch rename - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>Batch rename</h1>
+    <p>Add files, choose how to name them, and download renamed copies in a ZIP. Nothing is uploaded, and your originals are not changed.</p>
+</header>
+
+<div class="studio">
+    <section class="panel workspace">
+        <DropZone Label="Add files" Accept="@Accepted" Multiple="true" OnFiles="Add" />
+        @if (_files.Count > 0)
+        {
+            var names = Names();
+            <ul class="files renames">
+                @for (var i = 0; i < _files.Count; i++)
+                {
+                    var file = _files[i];
+                    <li @key="file.Id">
+                        <span class="file-name"><small>@file.Name</small> <strong>@names[i]</strong></span>
+                        <span class="file-actions"><button type="button" class="icon" aria-label="@($"Remove {file.Name}")" @onclick="() => _files.Remove(file)">✕</button></span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <aside class="panel controls" aria-label="Naming">
+        <label>New name <input id="new-name" placeholder="keep the old name" @bind="_newName" @bind:event="oninput" /></label>
+        <div class="pair">
+            <label>Find <input id="find" @bind="_find" @bind:event="oninput" /></label>
+            <label>Replace with <input id="replace" @bind="_replace" @bind:event="oninput" /></label>
+        </div>
+        <div class="pair">
+            <label>Add before <input id="prefix" @bind="_prefix" @bind:event="oninput" /></label>
+            <label>Add after <input id="suffix" @bind="_suffix" @bind:event="oninput" /></label>
+        </div>
+        <label class="check"><input type="checkbox" @bind="_number" /> Number the files</label>
+        @if (_number)
+        {
+            <label>Start at <input id="start" type="number" min="0" @bind="_start" /></label>
+        }
+        <button type="button" id="run" class="primary" disabled="@(_files.Count == 0)" @onclick="SaveAsync">Download ZIP</button>
+    </aside>
+</div>
+
+@code {
+    private const string Accepted = ".pdf,.jpg,.jpeg,.png,.webp,.gif,.bmp,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.mp3,.mp4";
+
+    private readonly List<UploadFile> _files = [];
+    private string _newName = "", _find = "", _replace = "", _prefix = "", _suffix = "";
+    private bool _number = true;
+    private int _start = 1;
+
+    private void Add(IReadOnlyList<UploadFile> files)
+    {
+        if (_files.Count + files.Count <= Limits.MaxFiles && _files.Concat(files).Sum(f => (long)f.Content.Length) <= Limits.MaxUploadBytes)
+            _files.AddRange(files);
+    }
+
+    private IReadOnlyList<string> Names() => new RenameRules
+    {
+        NewName = _newName, Find = _find, Replace = _replace, Prefix = _prefix, Suffix = _suffix,
+        Number = _number, Start = Math.Max(0, _start)
+    }.Apply(_files.Select(f => f.Name).ToList());
+
+    private async Task SaveAsync()
+    {
+        var names = Names();
+        var zip = PdfZip.Create(_files.Select((f, i) => (names[i], f.Content)).ToList());
+        await Browser.SaveFileAsync("aklatkamay-renamed.zip", "application/zip", zip);
+    }
+}

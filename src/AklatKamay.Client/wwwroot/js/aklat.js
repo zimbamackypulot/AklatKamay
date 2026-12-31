@@ -39,6 +39,34 @@ export async function previewPdf(bytes, maxPages) {
     }
 }
 
+export async function renderPdf(bytes, type, maxPages) {
+    const pdfjs = await import("../lib/pdfjs/pdf.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL("../lib/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
+
+    const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false });
+    const pdf = await task.promise;
+    try {
+        if (pdf.numPages > maxPages) return null;
+        const pages = [];
+        const canvas = document.createElement("canvas");
+        for (let number = 1; number <= pdf.numPages; number++) {
+            const page = await pdf.getPage(number);
+            // Sharp enough to read and print, without running a phone out of memory.
+            const size = page.getViewport({ scale: 1 });
+            const scale = Math.min(2, 2200 / Math.max(size.width, size.height));
+            const viewport = page.getViewport({ scale });
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+            const blob = await new Promise(done => canvas.toBlob(done, type, 0.9));
+            pages.push({ content: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height });
+        }
+        return pages;
+    } finally {
+        await task.destroy();
+    }
+}
+
 // Image tools run here, so pictures are never uploaded.
 const decode = (bytes, type) => createImageBitmap(new Blob([bytes], { type }), { imageOrientation: "from-image" });
 

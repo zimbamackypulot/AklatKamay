@@ -1,0 +1,152 @@
+@page "/resume"
+@layout CustomerLayout
+@attribute [Authorize]
+@using System.Text.Json
+@using AklatKamay.Shared.Images
+@using AklatKamay.Shared.Office
+@inject IBrowser Browser
+
+<PageTitle>Resume builder - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>Resume builder</h1>
+    <p>Fill in the form and save as Word or PDF. Your draft is kept in this browser only.</p>
+</header>
+
+<div class="builder">
+    <section class="panel resume-form" @oninput="SaveDraftAsync" @onchange="SaveDraftAsync">
+        <label>Document format
+            <select id="format" @bind="_draft.TwoColumns">
+                <option value="@true">Two columns with your photo and contacts</option>
+                <option value="@false">One plain column</option>
+            </select>
+        </label>
+        <label>Full name <input id="name" autocomplete="name" @bind="_draft.Name" @bind:event="oninput" /></label>
+        <label>Professional title <input id="title" placeholder="Leave empty if you do not want one" @bind="_draft.Title" @bind:event="oninput" /></label>
+        <label>Contacts, one per line <textarea id="contacts" rows="3" @bind="_draft.Contacts" @bind:event="oninput"></textarea></label>
+
+        @if (_draft.TwoColumns)
+        {
+            <fieldset>
+                <legend>Photo</legend>
+                <DropZone Label="@(_draft.Photo is null ? "Add a photo" : "Change the photo")" Accept=".jpg,.jpeg,.png,.webp" OnFiles="AddPhotoAsync" />
+                @if (_draft.Photo is not null)
+                {
+                    @if (_original is not null)
+                    {
+                        <label>Part of the photo
+                            <select id="part" value="@_part" @onchange="ChangePartAsync">
+                                <option value="0">Top or left</option>
+                                <option value="1">Middle</option>
+                                <option value="2">Bottom or right</option>
+                            </select>
+                        </label>
+                    }
+                    <button type="button" id="remove-photo" @onclick="RemovePhotoAsync">Remove photo</button>
+                }
+            </fieldset>
+        }
+
+        <label>About me <textarea id="about" rows="4" placeholder="Two to four sentences about your work and strengths." @bind="_draft.About" @bind:event="oninput"></textarea></label>
+        <label>Experience <textarea id="experience" rows="5" placeholder="Start a line with - for a bullet." @bind="_draft.Experience" @bind:event="oninput"></textarea></label>
+        <label>Education <textarea id="education" rows="3" @bind="_draft.Education" @bind:event="oninput"></textarea></label>
+        <label>Skills, one per line <textarea id="skills" rows="4" @bind="_draft.Skills" @bind:event="oninput"></textarea></label>
+
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+        <div class="actions">
+            <button type="button" id="save-word" class="primary" @onclick="SaveWordAsync">Save as Word</button>
+            <button type="button" id="save-pdf" class="primary" @onclick="() => Browser.PrintAsync()">Save as PDF</button>
+            <button type="button" id="clear" @onclick="ClearAsync">Clear this form</button>
+        </div>
+        <p class="muted">For PDF, the print window opens. Choose <strong>Save as PDF</strong> as the printer.</p>
+    </section>
+
+    <div class="print-area" aria-label="Preview">
+        <DocumentView Blocks="_draft.Build()" />
+    </div>
+</div>
+
+@code {
+    private const string DraftKey = "aklatkamay.resume";
+
+    private Resume _draft = new();
+    private byte[]? _original;
+    private string _part = "1";
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Browser.LoadDraftAsync(DraftKey) is not { Length: > 0 } saved) return;
+        try
+        {
+            _draft = JsonSerializer.Deserialize<Resume>(saved) ?? new();
+        }
+        catch (JsonException)
+        {
+            // An old or damaged draft is dropped.
+        }
+    }
+
+    private Task SaveDraftAsync() => Browser.SaveDraftAsync(DraftKey, JsonSerializer.Serialize(_draft));
+
+    private async Task AddPhotoAsync(IReadOnlyList<UploadFile> files)
+    {
+        _original = files[0].Content;
+        _part = "1";
+        await CutPhotoAsync();
+    }
+
+    private async Task ChangePartAsync(ChangeEventArgs args)
+    {
+        _part = args.Value?.ToString() ?? "1";
+        await CutPhotoAsync();
+    }
+
+    // The photo is cut to a small square, which also removes camera details such as location.
+    private async Task CutPhotoAsync()
+    {
+        _error = null;
+        const string type = ImagePlan.Jpeg;
+        var info = await Browser.ReadImageAsync(_original!, type);
+        ImageOutput? output = null;
+        if (info is not null)
+        {
+            var side = Math.Min(info.Width, info.Height);
+            var at = _part switch { "0" => 0.0, "2" => 1.0, _ => 0.5 };
+            var x = (int)((info.Width - side) * at);
+            var y = (int)((info.Height - side) * at);
+            output = await Browser.EditImageAsync(_original!, type, new ImageEdit(type, 0.9, 400, 400, x, y, side, side));
+        }
+        if (output is null)
+        {
+            _original = null;
+            _error = "That picture could not be opened.";
+            return;
+        }
+        _draft.Photo = output.Content;
+        await SaveDraftAsync();
+    }
+
+    private async Task RemovePhotoAsync()
+    {
+        _draft.Photo = null;
+        _original = null;
+        await SaveDraftAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        _draft = new();
+        _original = null;
+        _error = null;
+        await SaveDraftAsync();
+    }
+
+    private async Task SaveWordAsync()
+    {
+        var name = string.Concat(_draft.Name.Split(Path.GetInvalidFileNameChars())).Trim();
+        await Browser.SaveFileAsync($"{(name.Length == 0 ? "resume" : name + " resume")}.docx", DocxWriter.ContentType, DocxWriter.Create(_draft.Build()));
+    }
+}

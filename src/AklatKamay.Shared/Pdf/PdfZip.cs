@@ -4,15 +4,18 @@ namespace AklatKamay.Shared.Pdf;
 
 public static class PdfZip
 {
-    public static byte[] Create(IReadOnlyList<byte[]> parts)
+    public static byte[] Create(IReadOnlyList<byte[]> parts) =>
+        Create([.. parts.Select((part, i) => ($"part-{i + 1:D3}.pdf", part))]);
+
+    public static byte[] Create(IReadOnlyList<(string Name, byte[] Content)> files)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
-            for (var i = 0; i < parts.Count; i++)
+            foreach (var (name, content) in files)
             {
-                using var entry = archive.CreateEntry($"part-{i + 1:D3}.pdf").Open();
-                entry.Write(parts[i]);
+                using var entry = archive.CreateEntry(name).Open();
+                entry.Write(content);
             }
         }
 

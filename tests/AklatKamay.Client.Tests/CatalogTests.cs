@@ -11,7 +11,7 @@ public class CatalogTests : StudioTest
         var cut = Render<ToolCatalog>();
 
         cut.Find("[data-filter=pdf]").Click();
-        Assert.Equal(5, cut.FindAll("a.tool").Count);
+        Assert.Equal(14, cut.FindAll("a.tool").Count);
 
         cut.Find("#tool-search").Input("merge");
         Assert.Equal("pdf?tool=merge", Assert.Single(cut.FindAll("a.tool")).GetAttribute("href"));

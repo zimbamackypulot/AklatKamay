@@ -1,0 +1,125 @@
+@page "/organize"
+@layout CustomerLayout
+@attribute [Authorize]
+@using AklatKamay.Shared.Pdf
+@inject IBrowser Browser
+
+<PageTitle>Organize pages - AklatKamay</PageTitle>
+<header class="page-head">
+    <h1>@_info.Name</h1>
+    <p>@_info.Help Your PDF stays in this browser and is never uploaded.</p>
+</header>
+
+<div class="panel">
+    <DropZone @key="Extract" Label="Add a PDF" OnFiles="AddAsync" />
+
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+
+    @if (_pages.Count > 0)
+    {
+        <p class="muted">@(Extract ? "Tick the pages you want in the new PDF." : "Move, turn or remove pages, then save.")</p>
+        <ul class="pages-grid">
+            @for (var i = 0; i < _pages.Count; i++)
+            {
+                var index = i;
+                var item = _pages[index];
+                <li @key="item" class="@(Extract && item.Picked ? "picked" : "")">
+                    <span class="paper">
+                        @if (item.Image is not null)
+                        {
+                            <img src="@item.Image" alt="" style="@($"rotate:{item.Turn}deg")" />
+                        }
+                    </span>
+                    @if (Extract)
+                    {
+                        <label class="check"><input type="checkbox" @bind="item.Picked" /> Page @item.Number</label>
+                    }
+                    else
+                    {
+                        <span>Page @item.Number</span>
+                        <span class="page-actions">
+                            <button type="button" class="icon" aria-label="@($"Move page {item.Number} earlier")" disabled="@(index == 0)" @onclick="() => Move(index, -1)">←</button>
+                            <button type="button" class="icon" aria-label="@($"Move page {item.Number} later")" disabled="@(index == _pages.Count - 1)" @onclick="() => Move(index, 1)">→</button>
+                            <button type="button" class="icon" aria-label="@($"Turn page {item.Number}")" @onclick="() => item.Turn = (item.Turn + 90) % 360">⟳</button>
+                            <button type="button" class="icon" aria-label="@($"Remove page {item.Number}")" disabled="@(_pages.Count == 1)" @onclick="() => _pages.Remove(item)">✕</button>
+                        </span>
+                    }
+                </li>
+            }
+        </ul>
+        <button type="button" id="run" class="primary" disabled="@(Extract && !_pages.Any(p => p.Picked))" @onclick="SaveAsync">
+            @(Extract ? "Extract pages" : "Save PDF")
+        </button>
+        @if (_saved)
+        {
+            <p class="success" role="status">Your download has started.</p>
+        }
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tool")] public string? Requested { get; set; }
+
+    private bool Extract => Requested == "extract";
+    private Tool _info = ToolList.Get("organize");
+    private readonly List<PageItem> _pages = [];
+    private byte[]? _pdf;
+    private string? _error;
+    private bool _saved;
+
+    protected override void OnParametersSet()
+    {
+        _info = ToolList.Get(Extract ? "extract" : "organize");
+        _saved = false;
+    }
+
+    private async Task AddAsync(IReadOnlyList<UploadFile> files)
+    {
+        _error = null;
+        _saved = false;
+        _pages.Clear();
+        _pdf = files[0].Content;
+        var preview = await Browser.PreviewPdfAsync(_pdf);
+        if (preview is null)
+        {
+            _error = "That PDF could not be opened. Password-protected files are not supported.";
+            return;
+        }
+        for (var i = 0; i < preview.PageCount; i++)
+            _pages.Add(new PageItem(i + 1, i < preview.Images.Length ? preview.Images[i] : null));
+    }
+
+    private void Move(int index, int by)
+    {
+        (_pages[index], _pages[index + by]) = (_pages[index + by], _pages[index]);
+        _saved = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        _saved = false;
+        var chosen = _pages.Where(p => !Extract || p.Picked).Select(p => (p.Number, p.Turn)).ToList();
+        try
+        {
+            var result = new PdfService().Arrange(_pdf!, chosen);
+            await Browser.SaveFileAsync(Extract ? "aklatkamay-extracted.pdf" : "aklatkamay-organized.pdf", "application/pdf", result);
+            _saved = true;
+        }
+        catch (PdfOperationException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private sealed class PageItem(int number, string? image)
+    {
+        public int Number { get; } = number;
+        public string? Image { get; } = image;
+        public int Turn { get; set; }
+        public bool Picked { get; set; }
+    }
+}

@@ -206,14 +206,17 @@ public class DeepLinkTests : StudioTest
     {
         var links = Render<ToolCatalog>().FindAll("a.tool").Select(a => a.GetAttribute("href")!).ToList();
 
-        Assert.Equal(19, links.Count);
+        Assert.Equal(30, links.Count);
         foreach (var link in links)
         {
             GoTo(link);
+            // These pages hold one tool each, or choose it from the address, so there are no tabs to check.
+            if (link.Split('?')[0] is "organize" or "rename" or "resume") continue;
             IRenderedComponent<Microsoft.AspNetCore.Components.IComponent> cut = link.Split('?')[0] switch
             {
                 "pdf" => Render<PdfStudio>(),
                 "images" => Render<ImageStudio>(),
+                "convert" => Render<ConvertFiles>(),
                 _ => Render<WritingStudio>()
             };
             var selected = cut.Find("[aria-selected=true]").Id!.Split('-')[1];

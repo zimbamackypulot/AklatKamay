@@ -6,7 +6,10 @@ using System.Xml;
 
 namespace AklatKamay.Shared.Text;
 
-public sealed record Slide(string Title, IReadOnlyList<string> Bullets);
+public sealed record Slide(string Title, IReadOnlyList<string> Bullets, SlidePicture? Picture = null);
+
+/// <summary>A JPEG shown as large as the slide allows.</summary>
+public sealed record SlidePicture(byte[] Content, int Width, int Height);
 
 /// <summary>Turns a text outline into a .pptx file without any third-party library.</summary>
 public static partial class PptxWriter
@@ -87,6 +90,7 @@ public static partial class PptxWriter
                 "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
                 "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
                 "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                "<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>" +
                 Override("/ppt/presentation.xml", $"{ml}.presentation.main+xml") +
                 Override("/ppt/slideMasters/slideMaster1.xml", $"{ml}.slideMaster+xml") +
                 Override("/ppt/slideLayouts/slideLayout1.xml", $"{ml}.slideLayout+xml") +
@@ -129,6 +133,23 @@ public static partial class PptxWriter
             foreach (var n in numbers)
             {
                 var slide = slides[n - 1];
+                if (slide.Picture is { } picture)
+                {
+                    using (var media = zip.CreateEntry($"ppt/media/image{n}.jpg").Open()) media.Write(picture.Content);
+                    const long slideWidth = 12192000, slideHeight = 6858000;
+                    var scale = Math.Min((double)slideWidth / picture.Width, (double)slideHeight / picture.Height);
+                    long cx = (long)(picture.Width * scale), cy = (long)(picture.Height * scale);
+                    Part($"ppt/slides/slide{n}.xml",
+                        $"<p:sld {Namespaces}><p:cSld>" + Tree(
+                            $"<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Page {n}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>" +
+                            "<p:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>" +
+                            $"<p:spPr><a:xfrm><a:off x=\"{(slideWidth - cx) / 2}\" y=\"{(slideHeight - cy) / 2}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>" +
+                            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>") + "</p:cSld></p:sld>");
+                    Part($"ppt/slides/_rels/slide{n}.xml.rels", Relationships(
+                        ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rId2", "image", $"../media/image{n}.jpg")));
+                    continue;
+                }
+
                 var title = Paragraph(slide.Title, 3200, bold: true, bullet: false);
                 var body = string.Concat(slide.Bullets.Select(b => Paragraph(b, 2000, bold: false, bullet: true)));
                 Part($"ppt/slides/slide{n}.xml",
